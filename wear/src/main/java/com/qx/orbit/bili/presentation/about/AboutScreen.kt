@@ -1,5 +1,8 @@
 package com.qx.orbit.bili.presentation.about
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.wear.compose.material3.AlertDialog
+import androidx.wear.compose.material3.EdgeButton
 import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -60,6 +63,8 @@ import androidx.wear.compose.material3.SurfaceTransformation
 
 @Composable
 fun AboutScreen(navController: NavController) {
+    var showLicense by rememberSaveable { mutableStateOf(false) }
+    if (showLicense) CnWearOverlayLicenseDialog { showLicense = false }
     val context = LocalContext.current
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
@@ -226,6 +231,20 @@ fun AboutScreen(navController: NavController) {
                     }
                 )
             }
+            item(key = "cnwearoverlay") {
+                TitleCard(
+                    onClick = { showLicense = true },
+                    title = { Text("开源许可证") },
+                    modifier = Modifier.fillMaxWidth().adaptiveTransformedHeight(this, transformationSpec),
+                    transformation = if (isRound) SurfaceTransformation(transformationSpec) else null
+                ) {
+                    Text(
+                        text = "CN Wear Overlay 1.2.2 · Star_ZER0\nApache-2.0 WITH LLVM-exception",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
             // 捐赠按钮
             item {
                 Button(
@@ -256,5 +275,24 @@ fun AboutScreen(navController: NavController) {
             onDismissRequest = { showDonationDialog = false },
             onConfirm = { showDonationDialog = false }
         )
+    }
+}
+
+@Composable
+private fun CnWearOverlayLicenseDialog(onDismiss: () -> Unit) {
+    val assets = LocalContext.current.assets
+    val paragraphs = remember(assets) {
+        assets.open("licenses/cnwearoverlay/LICENSE.txt").bufferedReader().use { it.readText() }
+            .trim().split("\n\n").map { paragraph -> paragraph.lineSequence().joinToString(" ") { it.trim() } }
+    }
+    AlertDialog(
+        visible = true,
+        onDismissRequest = onDismiss,
+        title = { Text("CN Wear Overlay") },
+        edgeButton = { EdgeButton(onClick = onDismiss) { Text("返回") } },
+    ) {
+        paragraphs.forEach { paragraph ->
+            item { Text(paragraph, style = MaterialTheme.typography.bodySmall) }
+        }
     }
 }
