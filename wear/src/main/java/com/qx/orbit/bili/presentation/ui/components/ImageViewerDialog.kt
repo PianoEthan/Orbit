@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.pager.HorizontalPager
+import androidx.wear.compose.foundation.pager.PagerState
 import androidx.wear.compose.foundation.pager.rememberPagerState
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
@@ -71,6 +72,7 @@ import androidx.wear.compose.material3.IconButton
 import androidx.wear.compose.material3.IconButtonDefaults
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.touchTargetAwareSize
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
@@ -203,78 +205,13 @@ fun ImageViewerDialog(
                 visible = controlsVisible,
                 enter = fadeIn(),
                 exit = fadeOut(),
-                modifier = Modifier.align(Alignment.TopCenter)
+                modifier = Modifier.fillMaxSize()
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.size(34.dp),
-                        colors = IconButtonDefaults.iconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.8f),
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "关闭",
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
-                    if (imageUrls.size > 1) {
-                        Box(
-                            modifier = Modifier
-                                .background(
-                                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.8f),
-                                    shape = CircleShape
-                                )
-                                .padding(horizontal = 10.dp, vertical = 3.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "${pagerState.currentPage + 1}/${imageUrls.size}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = { showMenuForIndex = pagerState.currentPage },
-                        modifier = Modifier.size(34.dp),
-                        colors = IconButtonDefaults.iconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.8f),
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "更多操作",
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-
-            if (imageUrls.size > 1) {
-                AnimatedVisibility(
-                    visible = controlsVisible,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 6.dp)
-                ) {
-                    HorizontalPageIndicator(
-                        pagerState = pagerState
-                    )
-                }
+                ImageViewerControls(
+                    pagerState = pagerState,
+                    onClose = onDismiss,
+                    onMore = { showMenuForIndex = pagerState.currentPage }
+                )
             }
         }
     }
@@ -359,6 +296,68 @@ fun ImageViewerDialog(
             onDismissRequest = { showMenuForIndex = null }
         )
     }
+}
+
+@Composable
+private fun ImageViewerControls(pagerState: PagerState, onClose: () -> Unit, onMore: () -> Unit) {
+    val isRound = LocalScreenRound.current
+    val hasPages = pagerState.pageCount > 1
+    val buttonModifier = if (isRound) Modifier.touchTargetAwareSize(36.dp) else Modifier.size(34.dp)
+    val iconSize = if (isRound) 24.dp else 18.dp
+    val colors = IconButtonDefaults.iconButtonColors(
+        containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.8f),
+        contentColor = MaterialTheme.colorScheme.onSurface
+    )
+
+    Box(
+        modifier = Modifier.fillMaxSize().padding(
+            horizontal = if (isRound) 0.dp else 14.dp,
+            vertical = if (isRound) 4.dp else 6.dp
+        )
+    ) {
+        Column(
+            modifier = Modifier.align(if (isRound) Alignment.TopCenter else Alignment.TopStart),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            IconButton(onClick = onClose, modifier = buttonModifier, colors = colors) {
+                Icon(Icons.Default.Close, contentDescription = "关闭", modifier = Modifier.size(iconSize))
+            }
+            if (isRound && hasPages) ImagePageNumber(pagerState)
+        }
+
+        Column(
+            modifier = Modifier.align(if (isRound) Alignment.BottomCenter else Alignment.TopEnd),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            if (isRound && hasPages) HorizontalPageIndicator(pagerState)
+            IconButton(onClick = onMore, modifier = buttonModifier, colors = colors) {
+                Icon(Icons.Default.MoreVert, contentDescription = "更多操作", modifier = Modifier.size(iconSize))
+            }
+        }
+
+        if (!isRound && hasPages) {
+            Box(
+                modifier = Modifier.align(Alignment.TopCenter).height(34.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                ImagePageNumber(pagerState)
+            }
+            HorizontalPageIndicator(pagerState, modifier = Modifier.align(Alignment.BottomCenter))
+        }
+    }
+}
+
+@Composable
+private fun ImagePageNumber(pagerState: PagerState) {
+    Text(
+        text = "${pagerState.currentPage + 1}/${pagerState.pageCount}",
+        modifier = Modifier
+            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.8f), CircleShape)
+            .padding(horizontal = 10.dp, vertical = 3.dp),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1
+    )
 }
 
 @Composable
