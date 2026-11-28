@@ -499,6 +499,21 @@ private fun ZoomableImagePage(
             },
         contentAlignment = Alignment.Center
     ) {
+        // Coil gets the request size on draw, including while the loading indicator is visible.
+        Image(
+            painter = painter,
+            contentDescription = if (painterState is AsyncImagePainter.State.Success) "图片" else null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = effectiveScale
+                    scaleY = effectiveScale
+                    translationX = translation.x
+                    translationY = translation.y
+                    transformOrigin = TransformOrigin.Center
+                }
+        )
         when (painterState) {
             is AsyncImagePainter.State.Loading -> {
                 CircularProgressIndicator(
@@ -536,22 +551,7 @@ private fun ZoomableImagePage(
                     }
                 }
             }
-            else -> {
-                Image(
-                    painter = painter,
-                    contentDescription = "图片",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = effectiveScale
-                            scaleY = effectiveScale
-                            translationX = translation.x
-                            translationY = translation.y
-                            transformOrigin = TransformOrigin.Center
-                        }
-                )
-            }
+            else -> Unit
         }
     }
 }
