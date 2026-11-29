@@ -4,6 +4,8 @@
 /.idea
 .DS_Store
 /build
+/work/
+/.qoder-credits/
 /captures
 .externalNativeBuild
 .cxx
