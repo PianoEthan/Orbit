@@ -66,6 +66,68 @@ class ReplyPerformanceTest {
     }
 
     @Test
+    fun guestCursorOffsetIsUsedForNextPageAndResetClearsIt() = runTest(dispatcher) {
+        val requests = mutableListOf<Pair<Int, String?>>()
+        val cursor = "cursor\"\\\n"
+        val model = VideoDetailViewModel(
+            loadVideoInfo = { VideoInfo(bvid = it, aid = 10) },
+            loadTags = { "" },
+            loadRelated = { emptyList() },
+            loadReplyPage = null,
+            loadReplyPageWithOffset = { _, page, offset ->
+                requests += page to offset
+                when (page) {
+                    1 -> ReplyApi.ReplyPage(listOf(Reply(rpid = 1)), true, cursor)
+                    else -> ReplyApi.ReplyPage(listOf(Reply(rpid = 2)), false, null)
+                }
+            },
+            loadReplyCount = { 2L }
+        )
+        model.loadData("BV1", 10)
+        advanceUntilIdle()
+        model.loadReplies()
+        advanceUntilIdle()
+        model.loadReplies()
+        advanceUntilIdle()
+        assertEquals(listOf(1 to null, 2 to cursor), requests)
+        assertEquals(listOf(1L, 2L), model.replies.value.map { it.rpid })
+        assertFalse(model.hasMoreReplies.value)
+
+        model.loadReplies(reset = true)
+        advanceUntilIdle()
+        assertEquals(listOf(1 to null, 2 to cursor, 1 to null), requests)
+    }
+
+    @Test
+    fun loggedInRepliesKeepUsingPageNumberWhenCursorIsAbsent() = runTest(dispatcher) {
+        val requests = mutableListOf<Pair<Int, String?>>()
+        val model = VideoDetailViewModel(
+            loadVideoInfo = { VideoInfo(bvid = it, aid = 10) },
+            loadTags = { "" },
+            loadRelated = { emptyList() },
+            loadReplyPage = null,
+            loadReplyPageWithOffset = { _, page, offset ->
+                requests += page to offset
+                ReplyApi.ReplyPage(
+                    replies = listOf(Reply(rpid = page.toLong())),
+                    hasMore = page == 1,
+                    nextOffset = null
+                )
+            },
+            loadReplyCount = { 2L }
+        )
+        model.loadData("BV1", 10)
+        advanceUntilIdle()
+        model.loadReplies()
+        advanceUntilIdle()
+        model.loadReplies()
+        advanceUntilIdle()
+        assertEquals(listOf(1 to null, 2 to null), requests)
+        assertEquals(listOf(1L, 2L), model.replies.value.map { it.rpid })
+        assertFalse(model.hasMoreReplies.value)
+    }
+
+    @Test
     fun videoReplyErrorsRetrySamePageAndDuplicatePageStopsPagination() = runTest(dispatcher) {
         var fail = true
         val pages = mutableListOf<Int>()

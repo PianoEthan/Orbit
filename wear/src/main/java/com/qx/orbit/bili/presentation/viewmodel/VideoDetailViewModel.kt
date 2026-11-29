@@ -35,7 +35,7 @@ class VideoDetailViewModel(
     private val loadVideoInfo: (suspend (String) -> VideoInfo?)? = null,
     private val loadTags: suspend (String) -> String = { VideoInfoApi.getTags(it) },
     private val loadRelated: suspend (Long) -> List<VideoCard> = { RecommendApi.getRelated(it) },
-    private val loadReplyPage: suspend (Long, Int) -> ReplyApi.ReplyPage = { oid, page -> ReplyApi.getRepliesPage(oid = oid, pageNumber = page) },
+    private val loadReplyPage: (suspend (Long, Int) -> ReplyApi.ReplyPage)? = null,
     private val loadReplyCount: suspend (Long) -> Long = { ReplyApi.getReplyCount(oid = it) },
     private val loadHistory: suspend (Long, Long) -> History? = { aid, cid -> PlayerApi.getHistoryProgress(aid, cid) },
     private val monotonicMillis: () -> Long = { System.nanoTime() / 1_000_000L },
@@ -45,6 +45,9 @@ class VideoDetailViewModel(
     },
     private val enrichVideoInfo: suspend (VideoInfo) -> VideoInfo = {
         if (loadVideoInfo == null) VideoInfoApi.enrichVideoInfo(it) else it
+    },
+    private val loadReplyPageWithOffset: suspend (Long, Int, String?) -> ReplyApi.ReplyPage = { oid, page, offset ->
+        ReplyApi.getRepliesPage(oid = oid, pageNumber = page, nextOffset = offset)
     }
 ) : ViewModel() {
     private val _videoInfo = MutableStateFlow<VideoInfo?>(null)
@@ -89,6 +92,7 @@ class VideoDetailViewModel(
     var bvid: String = ""
     var aid: Long = 0
     private var replyPage = 1
+    private var replyNextOffset: String? = null
     private var loaded = false
     private var generation = 0
     private var replyGeneration = 0
@@ -129,6 +133,7 @@ class VideoDetailViewModel(
             _focusedReplyId.value = 0L
             focusedTarget = 0L to 0L
             replyPage = 1
+            replyNextOffset = null
             _hasMoreReplies.value = true
             _replyErrorMessage.value = null
         }
@@ -258,6 +263,7 @@ class VideoDetailViewModel(
         if (reset) {
             replyJob?.cancel()
             replyPage = 1
+            replyNextOffset = null
             _hasMoreReplies.value = true
             _focusedReplyId.value = focusedRootId
             focusedTarget = focusedRootId to focusedReplyId
@@ -266,12 +272,14 @@ class VideoDetailViewModel(
         val requestReplyGeneration = ++replyGeneration
         val requestAid = aid
         val requestPage = replyPage
+        val requestOffset = replyNextOffset
         val target = focusedTarget
         _isReplyLoading.value = true
         _replyErrorMessage.value = null
         replyJob = viewModelScope.launch {
             try {
-                val result = loadReplyPage(requestAid, requestPage)
+                val result = loadReplyPage?.invoke(requestAid, requestPage)
+                    ?: loadReplyPageWithOffset(requestAid, requestPage, requestOffset)
                 val focusedReply = if (requestPage == 1 && target.first > 0L) {
                     ReplyApi.getReplyDetail(requestAid, target.first, target.second)
                 } else null
@@ -282,6 +290,7 @@ class VideoDetailViewModel(
                 _hasMoreReplies.value = result.hasMore && (requestPage == 1 || merged.size > previous.size)
                 _replies.value = merged
                 _replyCount.value = count
+                replyNextOffset = result.nextOffset
                 replyPage = requestPage + 1
             } catch (e: CancellationException) {
                 throw e

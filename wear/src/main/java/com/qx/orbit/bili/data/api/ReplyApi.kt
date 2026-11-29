@@ -4,6 +4,7 @@ import com.qx.orbit.bili.data.model.*
 import com.qx.orbit.bili.data.remote.CookieManager
 import com.qx.orbit.bili.data.remote.GsonConfig
 import com.qx.orbit.bili.data.remote.Result
+import com.google.gson.JsonElement
 import com.google.gson.annotations.SerializedName
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.Dispatchers
@@ -145,7 +146,11 @@ object ReplyApi {
         @SerializedName("count") val count: Long = 0
     )
 
-    data class ReplyPage(val replies: List<Reply>, val hasMore: Boolean)
+    data class ReplyPage(
+        val replies: List<Reply>,
+        val hasMore: Boolean,
+        val nextOffset: String? = null
+    )
 
     suspend fun getReplies(
         oid: Long,
@@ -160,13 +165,40 @@ object ReplyApi {
         rpid: Long = 0,
         pageNumber: Int = 1,
         type: Int = REPLY_TYPE_VIDEO,
-        sort: Int = 1
+        sort: Int = 1,
+        nextOffset: String? = null
     ): ReplyPage = withContext(Dispatchers.IO) {
-        val result = if (rpid > 0) {
-            api.getSubReplies(oid, type, pageNumber, rpid)
-        } else {
-            api.getReplies(oid, type, pageNumber, sort, 0)
+        getRepliesPageForSession(
+            oid = oid,
+            rpid = rpid,
+            pageNumber = pageNumber,
+            type = type,
+            sort = sort,
+            nextOffset = nextOffset,
+            sessionCookie = CookieManager.getCookie()
+        )
+    }
+
+    internal suspend fun getRepliesPageForSession(
+        oid: Long,
+        rpid: Long = 0,
+        pageNumber: Int = 1,
+        type: Int = REPLY_TYPE_VIDEO,
+        sort: Int = 1,
+        nextOffset: String? = null,
+        sessionCookie: String,
+        guestRequest: suspend (Long, Int, Int, String?) -> ReplyPage = { guestOid, guestType, guestSort, offset ->
+            GuestReplyApi.getRepliesPage(guestOid, guestType, guestSort, offset)
+        },
+        legacyRequest: suspend (Long, Long, Int, Int, Int) -> Result<JsonElement> = { legacyOid, root, page, legacyType, legacySort ->
+            if (root > 0) api.getSubReplies(legacyOid, legacyType, page, root)
+            else api.getReplies(legacyOid, legacyType, page, legacySort, 0)
         }
+    ): ReplyPage {
+        if (rpid <= 0 && !hasLoginCredentials(sessionCookie)) {
+            return guestRequest(oid, type, sort, nextOffset)
+        }
+        val result = legacyRequest(oid, rpid, pageNumber, type, sort)
         val jsonElement = when (result) {
             is Result.Success -> result.data
             is Result.Error -> throw result.exception
@@ -177,14 +209,28 @@ object ReplyApi {
             ?: throw IllegalStateException("加载评论失败 (${resp?.code ?: -1})")
         val isDynamic = type == REPLY_TYPE_DYNAMIC || type == REPLY_TYPE_DYNAMIC_CHILD
         val upMid = data.upper?.mid ?: 0L
-        val normalList = data.replies.orEmpty().filterNotNull().map { parseReply(it, isDynamic, oid, upMid) }
+        val currentMid = sessionCookie.split(';')
+            .firstOrNull { it.trim().startsWith("DedeUserID=") }
+            ?.substringAfter('=')?.trim()?.toLongOrNull() ?: 0L
+        val normalList = data.replies.orEmpty().filterNotNull().map {
+            parseReply(it, isDynamic, oid, upMid, currentMid)
+        }
         val topList = if (pageNumber == 1) {
-            data.top_replies.orEmpty().filterNotNull().map { parseReply(it, isDynamic, oid, upMid).copy(isTop = true) }
+            data.top_replies.orEmpty().filterNotNull().map {
+                parseReply(it, isDynamic, oid, upMid, currentMid).copy(isTop = true)
+            }
         } else emptyList()
-        ReplyPage(
+        return ReplyPage(
             replies = (topList + normalList).distinctBy { it.rpid },
             hasMore = hasMoreReplyPages(pageNumber, normalList.size, data.page?.size ?: 0, data.page?.count)
         )
+    }
+
+    internal fun hasLoginCredentials(cookie: String): Boolean = cookie.split(';').any { rawPart ->
+        val part = rawPart.trim()
+        val separator = part.indexOf('=')
+        separator > 0 && (part.substring(0, separator) == "SESSDATA" || part.substring(0, separator) == "access_key") &&
+            part.substring(separator + 1).isNotBlank()
     }
 
     internal fun hasMoreReplyPages(page: Int, received: Int, pageSize: Int, count: Int?): Boolean {
@@ -328,7 +374,13 @@ object ReplyApi {
         resp.data.count
     }
 
-    private fun parseReply(data: ReplyRootData, isDynamic: Boolean, oid: Long, upMid: Long): Reply {
+    internal fun parseReply(
+        data: ReplyRootData,
+        isDynamic: Boolean,
+        oid: Long,
+        upMid: Long,
+        currentMid: Long = CookieManager.getInfoFromCookie("DedeUserID").toLongOrNull() ?: 0L
+    ): Reply {
         val mid = data.member?.mid?.toLongOrNull() ?: 0
         val sender = UserInfo(
             mid = mid,
@@ -346,8 +398,9 @@ object ReplyApi {
         val pubTime = if (data.ctime > 0) {
             formatBiliTime(data.ctime)
         } else ""
-        val childList = data.replies?.filterNotNull()?.map { parseReply(it, isDynamic, oid, upMid) } ?: emptyList()
-        val currentMid = CookieManager.getInfoFromCookie("DedeUserID").toLongOrNull() ?: 0L
+        val childList = data.replies?.filterNotNull()?.map {
+            parseReply(it, isDynamic, oid, upMid, currentMid)
+        } ?: emptyList()
         return Reply(
             rpid = data.rpid,
             oid = data.oid.takeIf { it > 0L } ?: oid,
