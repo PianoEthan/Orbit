@@ -2,22 +2,33 @@ package com.qx.orbit.bili.data.api
 
 import com.qx.orbit.bili.data.remote.GsonConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 
-object ConfInfoApi {
-    private var wbiKey: String? = null
+internal class WbiKeyStore(private val fetch: suspend () -> String) {
+    @Volatile
+    private var key: String? = null
+    private val mutex = Mutex()
 
+    suspend fun get(): String {
+        key?.let { return it }
+        return mutex.withLock {
+            key ?: fetch().takeIf { it.isNotEmpty() }?.also { key = it } ?: ""
+        }
+    }
+}
+
+object ConfInfoApi {
     private val api by lazy { BiliApiService.create() }
+    private val wbiKeyStore = WbiKeyStore { fetchWBIKey() }
 
     suspend fun signWBI(url: String): String = withContext(Dispatchers.IO) {
         WbiSigner.signUrl(url)
     }
 
-    suspend fun getWbiKey(): String {
-        wbiKey?.let { return it }
-        return fetchWBIKey()
-    }
+    suspend fun getWbiKey(): String = wbiKeyStore.get()
 
     private suspend fun fetchWBIKey(): String = withContext(Dispatchers.IO) {
         when (val resp = api.getNav()) {
@@ -37,7 +48,6 @@ object ConfInfoApi {
                     22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52
                 )
                 val key = mixinKeyEncTab.map { rawKey[it] }.joinToString("").take(32)
-                wbiKey = key
                 key
             }
             is com.qx.orbit.bili.data.remote.Result.Error -> ""
