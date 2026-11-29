@@ -85,6 +85,12 @@ class DFMNextPlayer(context: Context) : DanmakuPlayer {
             engine.addDanmaku((item as DFMNextItem).engine)
         } catch (_: Exception) {}
     }
+    override fun addDanmakuBatch(items: List<DanmakuItem>) {
+        if (!ready || released || items.isEmpty()) return
+        try {
+            engine.addDanmakuBatch(items.map { (it as DFMNextItem).engine })
+        } catch (_: Exception) {}
+    }
     override fun removeAllDanmakus(clearOnScreen: Boolean) = engine.removeAllDanmakus(clearOnScreen)
     override fun enableDrawingCache(enable: Boolean) = engine.enableDanmakuDrawingCache(enable)
     override fun getCurrentTime(): Long = engine.getCurrentTime()

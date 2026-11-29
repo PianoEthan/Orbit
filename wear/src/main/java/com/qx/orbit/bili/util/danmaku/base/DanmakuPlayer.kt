@@ -17,6 +17,9 @@ interface DanmakuPlayer {
     fun hide()
     fun release()
     fun addDanmaku(item: DanmakuItem)
+    fun addDanmakuBatch(items: List<DanmakuItem>) {
+        for (item in items) addDanmaku(item)
+    }
     fun removeAllDanmakus(clearOnScreen: Boolean)
     fun enableDrawingCache(enable: Boolean)
     fun getCurrentTime(): Long

@@ -33,6 +33,7 @@ android {
         targetSdk = 36
         versionCode = 524
         versionName = "0.5.24-Alpha"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resValue("string", "app_verCode", versionCode.toString())
         resValue("string", "app_version", versionName.toString())
     }
@@ -180,4 +181,5 @@ dependencies {
     debugImplementation(libs.ui.tooling)
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:${libs.versions.coroutines.get()}")
+    androidTestImplementation("androidx.test:runner:1.7.0")
 }

@@ -8,20 +8,25 @@ import com.qx.orbit.bili.data.api.LiveApi
 import com.qx.orbit.bili.data.model.LivePlayInfo
 import com.qx.orbit.bili.data.model.LiveRoom
 import com.qx.orbit.bili.data.remote.CookieManager
-import com.qx.orbit.bili.presentation.player.PlayerDanmuClientListener
+import com.qx.orbit.bili.data.remote.HttpClient
+import com.qx.orbit.bili.presentation.player.LiveDanmakuItem
+import com.qx.orbit.bili.presentation.player.LiveDanmakuEmote
 import com.qx.orbit.bili.presentation.player.PlayerCallback
+import com.qx.orbit.bili.presentation.player.PlayerDanmuClientListener
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 
+import java.util.ArrayDeque
 import java.util.UUID
 import com.qx.orbit.bili.data.api.BiliApiService
 import com.qx.orbit.bili.data.remote.Result
+import com.qx.orbit.bili.util.SharedPreferencesUtil
 
 data class EmoteInline(
     val url: String,
@@ -66,33 +71,62 @@ class LiveDetailViewModel : ViewModel() {
     private var webSocket: okhttp3.WebSocket? = null
     private var danmuListener: PlayerDanmuClientListener? = null
     private var connectJob: kotlinx.coroutines.Job? = null
+    private var danmuHostIndex = 0
+    private val danmakuBuffer = ArrayDeque<DanmakuMessage>(200)
+    private val danmakuIds = HashSet<String>(200)
+    private var emoteIndex: Map<String, EmoteInline> = emptyMap()
+    private var emotePattern = Regex("\\[[^\\]]+\\]")
+    private var roomGeneration = 0
+    private var danmakuActive = true
+
+    fun setDanmakuActive(active: Boolean) {
+        if (danmakuActive == active) return
+        danmakuActive = active
+        if (active) _room.value?.roomid?.let(::connectDanmaku)
+        else closeDanmaku()
+    }
+
+    private fun closeDanmaku() {
+        connectJob?.cancel()
+        connectJob = null
+        try {
+            danmuListener?.close()
+            webSocket?.close(1000, "pause")
+        } catch (_: Exception) {}
+        danmuListener = null
+        webSocket = null
+    }
 
     fun loadRoom(roomId: Long) {
+        val generation = ++roomGeneration
         viewModelScope.launch {
             _error.value = null
             try {
-                // 避免重复连接导致弹幕重复
-                connectJob?.cancel()
-                try {
-                    danmuListener?.close()
-                    webSocket?.close(1000, "reload")
-                } catch (_: Exception) {}
-                danmuListener = null
-                webSocket = null
+                closeDanmaku()
+                danmuHostIndex = 0
+                danmakuBuffer.clear()
+                danmakuIds.clear()
+                _danmakuList.value = emptyList()
+                _danmakuCount.value = 0
+                emoteIndex = emptyMap()
+                _emotes.value = null
 
                 val roomInfo = LiveApi.getRoomInfo(roomId)
+                if (generation != roomGeneration) return@launch
                 _room.value = roomInfo
                 if (roomInfo != null) {
                     val play = LiveApi.getRoomPlayInfo(roomId, 250)
+                    if (generation != roomGeneration) return@launch
                     _playInfo.value = play
                     loadRecommended()
-                    connectDanmaku(roomId)
+                    if (danmakuActive) connectDanmaku(roomId)
                     // Fetch host user info for avatar
                     launch {
                         try {
                             val biliApi = BiliApiService.create()
                             when (val cardResult = biliApi.getUserCard(roomInfo.uid)) {
                                 is Result.Success -> {
+                                    if (generation != roomGeneration) return@launch
                                     val card = cardResult.data.asJsonObject
                                         .getAsJsonObject("data")
                                         ?.getAsJsonObject("card")
@@ -115,17 +149,17 @@ class LiveDetailViewModel : ViewModel() {
                     _error.value = "直播间不存在"
                 }
             } catch (e: Exception) {
-                _error.value = e.message ?: "加载失败"
+                if (generation == roomGeneration) _error.value = e.message ?: "加载失败"
             }
         }
     }
 
     private fun connectDanmaku(roomId: Long) {
-        if (webSocket != null || connectJob?.isActive == true) return
+        if (!danmakuActive || webSocket != null || connectJob?.isActive == true) return
         connectJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 val danmuInfo = LiveApi.getDanmuInfo(roomId) ?: return@launch
-                val host = danmuInfo.host_list?.firstOrNull() ?: return@launch
+                val host = danmuInfo.host_list?.getOrNull(danmuHostIndex) ?: return@launch
                 val token = danmuInfo.token ?: return@launch
                 val wssPort = host.wss_port
                 val hostName = host.host ?: return@launch
@@ -137,30 +171,42 @@ class LiveDetailViewModel : ViewModel() {
 
                 val callback = object : PlayerCallback {
                     override fun addDanmaku(text: String, color: Int, textSize: Int, type: Int, borderColor: Int, senderName: String, emotes: Map<String, EmoteInline>?, singleEmote: EmoteInline?, id: String) {
-                        if (text.isBlank() && singleEmote == null) return
-                        val resolvedEmotes = emotes ?: run {
-                            val pkgs = _emotes.value
-                            if (pkgs != null && Regex("\\[.+?\\]").containsMatchIn(text)) {
-                                val allEmotes = pkgs.flatMap { it.emotes }
-                                val map = mutableMapOf<String, EmoteInline>()
-                                allEmotes.forEach { e ->
-                                    if (text.contains(e.name)) {
-                                        map[e.name] = EmoteInline(e.url.replace("http://", "https://"), 0, 0)
-                                    }
+                        addDanmakuBatch(listOf(LiveDanmakuItem(
+                            text, color, textSize, type, borderColor, senderName,
+                            emotes?.mapValues { (_, emote) -> LiveDanmakuEmote(emote.url, emote.width, emote.height) },
+                            singleEmote?.let { LiveDanmakuEmote(it.url, it.width, it.height) }, id,
+                        )))
+                    }
+
+                    override fun addDanmakuBatch(items: List<LiveDanmakuItem>) {
+                        var added = 0
+                        for (item in items) {
+                            if (item.text.isBlank() && item.singleEmote == null) continue
+                            val id = item.id.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+                            if (id in danmakuIds) continue
+                            val resolvedEmotes = item.emotes?.mapValues { (_, emote) -> EmoteInline(emote.url, emote.width, emote.height) }
+                                ?: emoteIndex.takeIf { it.isNotEmpty() && emotePattern.containsMatchIn(item.text) }?.let { index ->
+                                    val matched = mutableMapOf<String, EmoteInline>()
+                                    emotePattern.findAll(item.text).forEach { match -> index[match.value]?.let { matched[match.value] = it } }
+                                    matched.takeIf { it.isNotEmpty() }
                                 }
-                                map.takeIf { it.isNotEmpty() }
-                            } else null
+                            danmakuIds += id
+                            danmakuBuffer.addLast(DanmakuMessage(
+                                id = id,
+                                text = item.text,
+                                color = item.color,
+                                emotes = resolvedEmotes,
+                                singleEmote = item.singleEmote?.let { EmoteInline(it.url, it.width, it.height) },
+                            ))
+                            added++
                         }
-                        val msg = DanmakuMessage(
-                            id = id.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),
-                            text = text,
-                            color = color,
-                            emotes = resolvedEmotes,
-                            singleEmote = singleEmote
-                        )
-                        Log.d("LiveDetail", "addDanmaku id=$id text=$text emotes=${emotes?.keys} singleEmote=$singleEmote")
-                        _danmakuList.value = (_danmakuList.value + msg).distinctBy { it.id }.takeLast(200)
-                        _danmakuCount.value++
+                        while (danmakuBuffer.size > 200) {
+                            danmakuIds -= danmakuBuffer.removeFirst().id
+                        }
+                        if (added > 0) {
+                            _danmakuList.value = ArrayList(danmakuBuffer)
+                            _danmakuCount.value += added
+                        }
                     }
 
                     override var onlineNumber: String = ""
@@ -175,18 +221,27 @@ class LiveDetailViewModel : ViewModel() {
                     uid = mid,
                     buvid = buvid,
                     key = token,
-                    callback = callback
+                    callback = callback,
+                    onReconnectRequest = { delayMillis ->
+                        connectJob = viewModelScope.launch {
+                            delay(delayMillis)
+                            val hostCount = danmuInfo.host_list?.size ?: 0
+                            if (hostCount > 1) danmuHostIndex = (danmuHostIndex + 1) % hostCount
+                            if (danmakuActive) connectDanmaku(roomId)
+                        }
+                    },
+                    onAuthenticated = { danmuHostIndex = 0 },
+                    advancedEnabled = SharedPreferencesUtil.getBoolean("player_danmaku_advanced_enable", true),
                 )
                 danmuListener = listener
 
-                val client = OkHttpClient()
                 val request = Request.Builder()
                     .url(url)
                     .header("Cookie", CookieManager.getCookie())
                     .header("Origin", "https://live.bilibili.com")
                     .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.6261.95 Safari/537.36")
                     .build()
-                webSocket = client.newWebSocket(request, listener)
+                webSocket = HttpClient.client.newWebSocket(request, listener)
                 Log.d("BiliApi", "LiveDetail danmaku WS connecting to $url, uid=$mid, roomid=$roomId")
             } catch (e: Exception) {
                 Log.e("LiveDetail", "Danmaku connect error: ${e.message}")
@@ -211,10 +266,12 @@ class LiveDetailViewModel : ViewModel() {
 
     fun loadEmotes(roomId: Long) {
         if (_emotes.value != null) return
+        val generation = roomGeneration
         viewModelScope.launch {
             try {
                 val pkgs = LiveApi.getLiveEmoticons(roomId = roomId)
-                _emotes.value = pkgs.map { pkg ->
+                if (generation != roomGeneration || _room.value?.roomid != roomId) return@launch
+                val packages = pkgs.map { pkg ->
                     EmoteApi.EmotePackage(
                         id = pkg.pkgId,
                         text = pkg.pkgName,
@@ -235,6 +292,15 @@ class LiveDetailViewModel : ViewModel() {
                         }
                     )
                 }
+                emoteIndex = buildMap {
+                    pkgs.forEach { pkg ->
+                        pkg.emoticons.forEach { emote ->
+                            val name = emote.emoji.let { if (it.startsWith("[") && it.endsWith("]")) it else "[$it]" }
+                            put(name, EmoteInline(emote.url.replace("http://", "https://"), emote.width, emote.height))
+                        }
+                    }
+                }
+                _emotes.value = packages
             } catch (_: Exception) {}
         }
     }
@@ -268,10 +334,9 @@ class LiveDetailViewModel : ViewModel() {
     }
 
     override fun onCleared() {
+        roomGeneration++
+        danmakuActive = false
+        closeDanmaku()
         super.onCleared()
-        try {
-            danmuListener?.close()
-            webSocket?.close(1000, "bye")
-        } catch (_: Exception) {}
     }
 }

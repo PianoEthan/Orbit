@@ -16,12 +16,24 @@ interface ProtobufDanmakuParser : DanmakuParser {
 }
 
 fun createProtobufParser(): ProtobufDanmakuParser =
-    if (SharedPreferencesUtil.getString("danmaku_engine", "dfmnext") == "dfm")
-        DFMProtobufParser() else DFMNextProtobufParser()
+    if (SharedPreferencesUtil.getString("danmaku_engine", "dfmnext") == "dfm") {
+        DFMProtobufParser()
+    } else {
+        DFMNextProtobufParser(
+            SharedPreferencesUtil.getBoolean("player_danmaku_advanced_enable", true),
+            SharedPreferencesUtil.getBoolean("player_danmaku_forceR2L", false),
+        )
+    }
 
 fun createXmlParser(): DanmakuParser =
-    if (SharedPreferencesUtil.getString("danmaku_engine", "dfmnext") == "dfm")
-        DFMParser() else DFMNextParser()
+    if (SharedPreferencesUtil.getString("danmaku_engine", "dfmnext") == "dfm") {
+        DFMParser()
+    } else {
+        DFMNextParser(
+            advancedEnabled = SharedPreferencesUtil.getBoolean("player_danmaku_advanced_enable", true),
+            forceRightToLeftScroll = SharedPreferencesUtil.getBoolean("player_danmaku_forceR2L", false),
+        )
+    }
 
 fun createEmptyParser(): DanmakuParser =
     if (SharedPreferencesUtil.getString("danmaku_engine", "dfmnext") == "dfm")
