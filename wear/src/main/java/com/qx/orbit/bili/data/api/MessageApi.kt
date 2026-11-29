@@ -118,9 +118,61 @@ object MessageApi {
                 targetTitle = item.stringValue("title"),
                 targetImage = item.stringValue("image"),
                 targetUri = item.stringValue("uri"),
-                targetNativeUri = item.stringValue("native_uri")
+                targetNativeUri = item.stringValue("native_uri"),
+                replyBatch = parseReplyBatch(message, item)
             )
         }
+    }
+
+    internal fun parseReplyBatch(message: JsonObject, item: JsonObject): MessageCard.ReplyBatch? {
+        val count = message.intValue("counts")
+        val multipleUsers = message.intValue("is_multi") == 1
+        // The native msg_fold link carries the card_id used by the detail endpoint.
+        val linkCardId = REPLY_BATCH_URI.find(item.stringValue("native_uri"))
+            ?.groupValues?.get(1)?.toLongOrNull()
+        if (linkCardId == null && count <= 1 && !multipleUsers) return null
+        val cardId = linkCardId ?: message.longValue("id")
+        return if (cardId > 0) MessageCard.ReplyBatch(cardId, count, multipleUsers) else null
+    }
+
+    suspend fun getReplyBatch(
+        cardId: Long,
+        next: Long?
+    ): Pair<MessageCard.Cursor, List<MessageCard>> = withContext(Dispatchers.IO) {
+        val data = api.getReplyBatch(cardId, next).body().objectValue("data") ?: error("无法读取回复详情")
+        parseReplyBatchPage(data, next)
+    }
+
+    internal fun parseReplyBatchPage(
+        data: JsonObject,
+        previousNext: Long?
+    ): Pair<MessageCard.Cursor, List<MessageCard>> {
+        val subjectUri = data.objectValue("subject")?.stringValue("uri").orEmpty()
+            .substringBefore('?').substringBefore('#')
+        val replies = data.arrayValue("replies")?.mapNotNull { element ->
+            val reply = element.objectOrNull() ?: return@mapNotNull null
+            val rpid = reply.longValue("rpid")
+            val content = reply.objectValue("content")
+            MessageCard(
+                id = rpid,
+                user = listOfNotNull(reply.objectValue("member")?.toUserInfo()),
+                timeStamp = reply.longValue("ctime"),
+                content = content?.stringValue("message").orEmpty(),
+                subjectId = reply.longValue("oid"),
+                businessId = reply.intValue("type"),
+                itemType = "reply",
+                getType = MessageCard.GET_TYPE_REPLY,
+                sourceId = rpid,
+                rootId = reply.longValue("root"),
+                targetId = reply.longValue("parent"),
+                targetImage = content?.arrayValue("pictures")?.firstOrNull()?.objectOrNull()?.stringValue("img_src").orEmpty(),
+                targetUri = subjectUri
+            )
+        }.orEmpty()
+        val cursor = data.objectValue("cursor")
+        val next = cursor?.longValue("next") ?: 0L
+        val isEnd = cursor == null || cursor.booleanValue("is_end") || next <= 0 || next == previousNext
+        return MessageCard.Cursor(is_end = isEnd, id = next, time = 0L) to replies
     }
 
     suspend fun getAtMsg(
@@ -193,7 +245,7 @@ object MessageApi {
 
     private fun JsonObject.toUserInfo(): UserInfo = UserInfo(
         mid = longValue("mid"),
-        name = stringValue("nickname").ifBlank { stringValue("name") },
+        name = stringValue("nickname").ifBlank { stringValue("name") }.ifBlank { stringValue("uname") },
         avatar = stringValue("avatar").ifBlank { stringValue("face") },
         fans = intValue("fans"),
         followed = booleanValue("follow")
@@ -237,6 +289,8 @@ object MessageApi {
         get(name)?.takeUnless { it.isJsonNull }?.let { runCatching { it.asBoolean }.getOrNull() } ?: default
 
     private fun Long.positiveOrNull(): Long? = takeIf { it > 0L }
+
+    private val REPLY_BATCH_URI = Regex("""^bilibili://comment/msg_fold/\d+/\d+/\d+/(\d+)(?:[/?#]|$)""")
 
     private val PRIVATE_UNREAD_FIELDS = listOf(
         "unfollow_unread",

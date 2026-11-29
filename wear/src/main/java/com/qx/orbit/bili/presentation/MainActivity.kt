@@ -491,8 +491,14 @@ fun WearApp(viewModel: MainViewModel = viewModel()) {
                 MessageCenterScreen(navController = navController)
             }
             composable(
-                "notification/{type}",
-                arguments = listOf(navArgument("type") { type = NavType.StringType })
+                "notification/{type}?replyBatchId={replyBatchId}",
+                arguments = listOf(
+                    navArgument("type") { type = NavType.StringType },
+                    navArgument("replyBatchId") {
+                        type = NavType.LongType
+                        defaultValue = 0L
+                    }
+                )
             ) { backStackEntry ->
                 NotificationScreen(
                     typeValue = backStackEntry.arguments?.getString("type").orEmpty(),

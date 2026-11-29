@@ -420,6 +420,13 @@ interface BiliApiService {
         @Query("mobi_app") mobiApp: String = "web"
     ): Result<JsonElement>
 
+    @GET("https://api.bilibili.com/x/v2/reply/msg_feed_list")
+    suspend fun getReplyBatch(
+        @Query("card_id") cardId: Long,
+        @Query("next") next: Long?,
+        @Query("ps") pageSize: Int = 20
+    ): Result<JsonElement>
+
     @GET("https://api.bilibili.com/x/msgfeed/at")
     suspend fun getAtMsg(
         @Query("id") id: Long?,

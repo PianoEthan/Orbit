@@ -116,7 +116,8 @@ fun NotificationMessageCard(
     onClick: () -> Unit,
     onUserClick: (Long) -> Unit,
     modifier: Modifier = Modifier,
-    transformation: SurfaceTransformation? = null
+    transformation: SurfaceTransformation? = null,
+    contentMaxLines: Int = 4
 ) {
     Card(
         onClick = onClick,
@@ -141,7 +142,8 @@ fun NotificationMessageCard(
                         )
                     }
                     Text(
-                        text = message.user.joinToString("、") { it.name }.ifBlank { "哔哩哔哩用户" },
+                        text = message.user.joinToString("、") { it.name }.ifBlank { "哔哩哔哩用户" } +
+                            if (message.replyBatch?.multipleUsers == true) "等人" else "",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -150,11 +152,18 @@ fun NotificationMessageCard(
                     )
                 }
             }
+            message.replyBatch?.let { batch ->
+                Text(
+                    text = if (batch.count > 1) "查看全部 ${batch.count} 条回复" else "查看本批回复",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
             Text(
                 text = message.content,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 4,
+                maxLines = contentMaxLines,
                 overflow = TextOverflow.Ellipsis
             )
             if (message.targetTitle.isNotBlank() || message.targetImage.isNotBlank()) {

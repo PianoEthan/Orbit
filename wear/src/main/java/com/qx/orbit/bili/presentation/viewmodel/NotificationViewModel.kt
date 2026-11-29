@@ -1,9 +1,11 @@
 package com.qx.orbit.bili.presentation.viewmodel
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.qx.orbit.bili.data.api.MessageApi
 import com.qx.orbit.bili.data.model.MessageCard
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,61 +26,66 @@ enum class NotificationType(val routeValue: String, val title: String) {
 data class NotificationUiState(
     val type: NotificationType = NotificationType.Reply,
     val items: List<MessageCard> = emptyList(),
+    val cursor: MessageCard.Cursor? = null,
     val isLoading: Boolean = false,
     val isEnd: Boolean = false,
     val errorMessage: String? = null
 )
 
-class NotificationViewModel : ViewModel() {
+class NotificationViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
     private val _state = MutableStateFlow(NotificationUiState())
     val state: StateFlow<NotificationUiState> = _state.asStateFlow()
 
-    private var cursor: MessageCard.Cursor? = null
+    val replyBatchId: Long = savedStateHandle["replyBatchId"] ?: 0L
     private var initialized = false
 
     fun load(type: NotificationType) {
         if (!initialized || _state.value.type != type) {
             initialized = true
-            cursor = null
             _state.value = NotificationUiState(type = type)
             loadMore()
         }
     }
 
-    fun retry() {
-        if (_state.value.items.isEmpty()) {
-            cursor = null
-            _state.value = _state.value.copy(isEnd = false, errorMessage = null)
-        }
-        loadMore()
-    }
-
     fun loadMore() {
         val current = _state.value
         if (current.isLoading || current.isEnd) return
+        val cursor = current.cursor
+        _state.value = current.copy(isLoading = true, errorMessage = null)
         viewModelScope.launch {
-            _state.value = current.copy(isLoading = true, errorMessage = null)
             try {
-                val type = _state.value.type
+                val type = current.type
                 val result = when (type) {
                     NotificationType.Like -> MessageApi.getLikeMsg(cursor?.id ?: 0L, cursor?.time ?: 0L)
-                    NotificationType.Reply -> MessageApi.getReplyMsg(cursor?.id ?: 0L, cursor?.time ?: 0L)
+                    NotificationType.Reply -> if (replyBatchId > 0) {
+                        MessageApi.getReplyBatch(replyBatchId, cursor?.id)
+                    } else {
+                        MessageApi.getReplyMsg(cursor?.id ?: 0L, cursor?.time ?: 0L)
+                    }
                     NotificationType.At -> MessageApi.getAtMsg(cursor?.id ?: 0L, cursor?.time ?: 0L)
                     NotificationType.System -> null to MessageApi.getSystemMsg()
                 }
-                cursor = result.first
                 val newItems = if (type == NotificationType.System) {
                     result.second
                 } else {
-                    _state.value.items + result.second
+                    current.items + result.second
                 }
-                _state.value = _state.value.copy(
-                    items = newItems.distinctBy { message ->
+                val items = if (replyBatchId > 0) {
+                    newItems.distinctBy { it.id }
+                } else {
+                    newItems.distinctBy { message ->
                         listOf(message.id, message.timeStamp, message.content, message.targetId)
-                    },
+                    }
+                }
+                _state.value = current.copy(
+                    items = items,
+                    cursor = result.first,
+                    errorMessage = null,
                     isLoading = false,
-                    isEnd = type == NotificationType.System || cursor?.is_end != false
+                    isEnd = type == NotificationType.System || result.first?.is_end != false
                 )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 _state.value = _state.value.copy(
                     isLoading = false,

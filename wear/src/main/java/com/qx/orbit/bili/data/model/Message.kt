@@ -21,8 +21,11 @@ data class MessageCard(
     val targetTitle: String = "",
     val targetImage: String = "",
     val targetUri: String = "",
-    val targetNativeUri: String = ""
+    val targetNativeUri: String = "",
+    val replyBatch: ReplyBatch? = null
 ) {
+    data class ReplyBatch(val id: Long, val count: Int, val multipleUsers: Boolean)
+
     data class Cursor(
         val is_end: Boolean,
         val id: Long,

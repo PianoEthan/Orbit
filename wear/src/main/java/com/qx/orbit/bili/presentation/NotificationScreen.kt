@@ -45,6 +45,8 @@ fun NotificationScreen(
     viewModel: NotificationViewModel = viewModel()
 ) {
     val type = NotificationType.fromRoute(typeValue)
+    val isReplyBatch = viewModel.replyBatchId > 0L
+    val title = if (isReplyBatch) "回复详情" else type.title
     val state by viewModel.state.collectAsState()
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
@@ -69,7 +71,7 @@ fun NotificationScreen(
                     modifier = Modifier.adaptiveTransformedHeight(this, transformationSpec),
                     transformation = rememberAdaptiveSurfaceTransformation(transformationSpec)
                 ) {
-                    Text(type.title, color = MaterialTheme.colorScheme.primary)
+                    Text(title, color = MaterialTheme.colorScheme.primary)
                 }
             }
 
@@ -82,7 +84,7 @@ fun NotificationScreen(
                 }
                 item {
                     Button(
-                        onClick = viewModel::retry,
+                        onClick = viewModel::loadMore,
                         modifier = Modifier
                             .fillMaxWidth()
                             .adaptiveTransformedHeight(this, transformationSpec),
@@ -91,10 +93,10 @@ fun NotificationScreen(
                         Text("重试")
                     }
                 }
-            } else if (!state.isLoading && state.items.isEmpty()) {
+            } else if (state.isEnd && state.items.isEmpty()) {
                 item {
                     NotificationStatus(
-                        message = "暂无${type.title}",
+                        message = if (isReplyBatch) "暂无可查看的回复" else "暂无${type.title}",
                         modifier = Modifier.adaptiveTransformedHeight(this, transformationSpec)
                     )
                 }
@@ -105,9 +107,10 @@ fun NotificationScreen(
                 key = { index, message ->
                     "${message.id}_${message.timeStamp}_${message.getType}_$index"
                 }
-            ) { index, message ->
+            ) { _, message ->
                 NotificationMessageCard(
                     message = message,
+                    contentMaxLines = if (isReplyBatch) Int.MAX_VALUE else 4,
                     onClick = {
                         notificationTargetRoute(message)?.let(navController::navigate)
                     },
@@ -117,11 +120,6 @@ fun NotificationScreen(
                         .adaptiveTransformedHeight(this, transformationSpec)
                         .animateItem()
                 )
-                if (index >= state.items.lastIndex - 2 && !state.isLoading && !state.isEnd) {
-                    LaunchedEffect(index) {
-                        viewModel.loadMore()
-                    }
-                }
             }
 
             if (state.isLoading) {
@@ -139,7 +137,7 @@ fun NotificationScreen(
             } else if (state.errorMessage != null && state.items.isNotEmpty()) {
                 item {
                     Button(
-                        onClick = viewModel::retry,
+                        onClick = viewModel::loadMore,
                         modifier = Modifier
                             .fillMaxWidth()
                             .adaptiveTransformedHeight(this, transformationSpec),
@@ -149,12 +147,18 @@ fun NotificationScreen(
                     }
                 }
             }
-            item { Spacer(modifier = Modifier.height(28.dp)) }
+            item {
+                if (state.cursor != null && !state.isEnd && !state.isLoading && state.errorMessage == null) {
+                    LaunchedEffect(state.cursor) { viewModel.loadMore() }
+                }
+                Spacer(modifier = Modifier.height(28.dp))
+            }
         }
     }
 }
 
-private fun notificationTargetRoute(message: MessageCard): String? {
+internal fun notificationTargetRoute(message: MessageCard): String? {
+    message.replyBatch?.let { return "notification/reply?replyBatchId=${it.id}" }
     val uris = listOf(message.targetUri, message.targetNativeUri).filter(String::isNotBlank)
     val bvid = uris.firstNotNullOfOrNull { uri -> BV_ID_REGEX.find(uri)?.value }
     if (!bvid.isNullOrBlank()) return videoTargetRoute(bvid, 0L, message, uris)
