@@ -80,6 +80,7 @@ import com.qx.orbit.bili.data.model.Reply
 import com.qx.orbit.bili.presentation.theme.ActiveDynamicTheme
 import com.qx.orbit.bili.presentation.theme.extractSeedColorFromBitmap
 import com.qx.orbit.bili.presentation.theme.generateWearColorSchemeFromSeed
+import com.qx.orbit.bili.presentation.ui.components.CopyContentButton
 import com.qx.orbit.bili.presentation.ui.components.RoundToast
 import com.qx.orbit.bili.presentation.util.rememberSafeRotaryScrollableBehavior
 import com.qx.orbit.bili.presentation.viewmodel.BangumiDetailViewModel
@@ -727,7 +728,8 @@ fun BangumiInfoPage(
 
                 if (evaluateText.isNotEmpty()) {
                     item {
-                        Box(
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .adaptiveTransformedHeight(this, transformationSpec)
                                 .graphicsLayer { if (isRound) { with(transformationSpec) { applyContainerTransformation(scrollProgress) } } }
@@ -740,11 +742,13 @@ fun BangumiInfoPage(
                         ) {
                             Text(
                                 text = evaluateText,
+                                modifier = Modifier.weight(1f),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = if (isDescExpanded) Int.MAX_VALUE else 3,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            CopyContentButton("简介", evaluateText)
                         }
                     }
                 }

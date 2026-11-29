@@ -2,6 +2,7 @@ package com.qx.orbit.bili.presentation
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,6 +56,8 @@ import com.qx.orbit.bili.presentation.ui.components.adaptiveTransformedHeight
 import androidx.wear.compose.material3.SurfaceTransformation
 import com.qx.orbit.bili.presentation.theme.LocalScreenRound
 import com.qx.orbit.bili.presentation.ui.components.RoundToast
+import com.qx.orbit.bili.presentation.ui.components.WysActionMenu
+import com.qx.orbit.bili.presentation.ui.components.copyActions
 import com.qx.orbit.bili.presentation.ui.components.RepostDynamicDialog
 import com.qx.orbit.bili.data.model.Reply
 import com.qx.orbit.bili.presentation.util.ReplyPaginationEffect
@@ -85,6 +88,9 @@ fun DynamicDetailScreen(
 
     
     val context = LocalContext.current
+    var showCopyMenu by remember(dynamicId) { mutableStateOf(false) }
+    val copyActions = remember(dynamic, context) { dynamic?.copyActions(context).orEmpty() }
+    val openCopyMenu = if (copyActions.isEmpty()) null else ({ showCopyMenu = true })
     var showImageDialog by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
     var showWriteReply by remember { mutableStateOf(false) }
     var showRepost by rememberSaveable(dynamicId) { mutableStateOf(false) }
@@ -155,6 +161,7 @@ fun DynamicDetailScreen(
                     item {
                         Card(
                             onClick = {},
+                            onLongClick = openCopyMenu,
                             modifier = Modifier.fillMaxWidth().adaptiveTransformedHeight(this, transformationSpec),
                             transformation = if (isRound) SurfaceTransformation(transformationSpec) else null,
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
@@ -220,7 +227,7 @@ fun DynamicDetailScreen(
                                         style = MaterialTheme.typography.bodySmall.copy(lineHeight = TextUnit.Unspecified),
                                         color = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.padding(bottom = 8.dp).pointerInput(richText, navController) {
-                                            detectTapGestures { offset ->
+                                            detectTapGestures(onLongPress = { showCopyMenu = true }) { offset ->
                                                 val pos = textLayoutResult.value?.getOffsetForPosition(offset) ?: -1
                                                 if (pos >= 0) {
                                                     richText.getStringAnnotations("USER", pos, pos).firstOrNull()?.let {
@@ -289,13 +296,16 @@ fun DynamicDetailScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .background(Color.DarkGray.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
-                                            .clickable {
-                                                if (forward.major_type == "MAJOR_TYPE_ARCHIVE" && (forward.bvid.isNotEmpty() || forward.comment_id > 0)) {
-                                                    navController.navigateToVideoDetail(forward.bvid, forward.comment_id)
-                                                } else if (forward.dynamicId.isNotEmpty()) {
-                                                    navController.navigate("dynamic_detail/${forward.dynamicId}")
+                                            .combinedClickable(
+                                                onLongClick = openCopyMenu,
+                                                onClick = {
+                                                    if (forward.major_type == "MAJOR_TYPE_ARCHIVE" && (forward.bvid.isNotEmpty() || forward.comment_id > 0)) {
+                                                        navController.navigateToVideoDetail(forward.bvid, forward.comment_id)
+                                                    } else if (forward.dynamicId.isNotEmpty()) {
+                                                        navController.navigate("dynamic_detail/${forward.dynamicId}")
+                                                    }
                                                 }
-                                            }
+                                            )
                                             .padding(8.dp)
                                     ) {
                                         Text(
@@ -502,6 +512,9 @@ fun DynamicDetailScreen(
         }
     }
 
+    if (showCopyMenu && copyActions.isNotEmpty()) {
+        WysActionMenu(true, "动态操作", copyActions, onDismissRequest = { showCopyMenu = false })
+    }
     WriteReplyScreen(
         visible = showWriteReply,
         targetName = replyTarget?.sender?.name,

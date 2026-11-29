@@ -85,6 +85,7 @@ import com.qx.orbit.bili.data.model.Opus
 import com.qx.orbit.bili.data.model.OpusParagraph
 import com.qx.orbit.bili.data.model.Reply
 import com.qx.orbit.bili.presentation.theme.BiliPink
+import com.qx.orbit.bili.presentation.ui.components.CopyContentButton
 import com.qx.orbit.bili.presentation.ui.components.UserAvatar
 import com.qx.orbit.bili.presentation.ui.components.UserNameText
 import com.qx.orbit.bili.presentation.viewmodel.OpusDetailViewModel
@@ -463,6 +464,18 @@ fun OpusContentPage(
                     }
                 }
                 }
+            }
+        }
+
+        if (item.type == Opus.TYPE_DYNAMIC || item.type == Opus.TYPE_DYNAMIC_OLD_STYLE) {
+            item {
+                val body = remember(item.paragraphs, item.content) {
+                    item.paragraphs.orEmpty()
+                        .filter { it.textNodes.isNotEmpty() }
+                        .joinToString("\n") { p -> p.textNodes.joinToString("") { it.text } }
+                        .ifBlank { item.content }
+                }
+                CopyContentButton("动态正文", body, modifier = Modifier.adaptiveTransformedHeight(this, transformationSpec))
             }
         }
 

@@ -129,6 +129,7 @@ import com.qx.orbit.bili.data.model.Collection
 import com.qx.orbit.bili.presentation.theme.ActiveDynamicTheme
 import com.qx.orbit.bili.presentation.theme.extractSeedColorFromBitmap
 import com.qx.orbit.bili.presentation.theme.generateWearColorSchemeFromSeed
+import com.qx.orbit.bili.presentation.ui.components.CopyContentButton
 import com.qx.orbit.bili.presentation.ui.components.RecommendVideoCard
 import com.qx.orbit.bili.presentation.ui.components.ReplyCard
 import com.qx.orbit.bili.presentation.ui.components.RoundToast
@@ -1860,7 +1861,7 @@ fun VideoInfoPage(
                 // 5.5 Description
                 item {
                     if (videoInfo.description.isNotEmpty() || tags.isNotEmpty()) {
-                        val fullDesc = buildAnnotatedString {
+                        val description = buildAnnotatedString {
                             if (videoInfo.description.isNotEmpty()) {
                                 val htmlRegex = "<a\\s+(?:[^>]*?\\s+)?href=([\"'])(.*?)\\1[^>]*>(.*?)</a>".toRegex(RegexOption.IGNORE_CASE)
                                 var lastIndex = 0
@@ -1885,44 +1886,49 @@ fun VideoInfoPage(
                                     append(videoInfo.description.substring(lastIndex))
                                 }
                             }
-                            if (tags.isNotEmpty()) {
-                                if (videoInfo.description.isNotEmpty()) {
-                                    append("\n")
-                                }
-                                val formattedTags = tags.split("/").joinToString(" ") { "#${it.trim()}" }
-                                withStyle(style = SpanStyle(color = MaterialTheme.colorScheme.primary)) {
-                                    append(formattedTags)
-                                }
+                        }
+                        val fullDesc = if (tags.isEmpty()) description else buildAnnotatedString {
+                            append(description)
+                            if (description.isNotEmpty()) append("\n")
+                            val formattedTags = tags.split("/").joinToString(" ") { "#${it.trim()}" }
+                            withStyle(style = SpanStyle(color = MaterialTheme.colorScheme.primary)) {
+                                append(formattedTags)
                             }
                         }
                         
-                        ClickableText(
-                            text = fullDesc,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
-                                fontSize = 12.sp,
-                                lineHeight = 16.sp
-                            ),
-                            maxLines = if (isDescExpanded) Int.MAX_VALUE else 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .adaptiveTransformedHeight(this, transformationSpec)
                                 .graphicsLayer { if (isRound) { with(transformationSpec) { applyContainerTransformation(scrollProgress) } } }
                                 .fillMaxWidth()
-                                .staggeredEntrance(4, enabled = entranceActive),
-                            onClick = { offset ->
-                                val urlAnnotations = fullDesc.getStringAnnotations(tag = "URL", start = offset, end = offset)
-                                if (urlAnnotations.isNotEmpty()) {
-                                    val url = urlAnnotations.first().item
-                                    try {
-                                        val intent = Intent(Intent.ACTION_VIEW, url.toUri())
-                                        context.startActivity(intent)
-                                    } catch (e: Exception) {}
-                                } else {
-                                    isDescExpanded = !isDescExpanded
+                                .staggeredEntrance(4, enabled = entranceActive)
+                        ) {
+                            ClickableText(
+                                text = fullDesc,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp
+                                ),
+                                maxLines = if (isDescExpanded) Int.MAX_VALUE else 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                                onClick = { offset ->
+                                    val urlAnnotations = fullDesc.getStringAnnotations(tag = "URL", start = offset, end = offset)
+                                    if (urlAnnotations.isNotEmpty()) {
+                                        val url = urlAnnotations.first().item
+                                        try {
+                                            val intent = Intent(Intent.ACTION_VIEW, url.toUri())
+                                            context.startActivity(intent)
+                                        } catch (e: Exception) {}
+                                    } else {
+                                        isDescExpanded = !isDescExpanded
+                                    }
                                 }
-                            }
-                        )
+                            )
+                            CopyContentButton("简介", description.text)
+                        }
                     }
                 }
                 item { Spacer(modifier = Modifier.height(4.dp)) }
