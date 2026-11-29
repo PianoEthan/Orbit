@@ -7,11 +7,14 @@ import com.qx.orbit.bili.util.SharedPreferencesUtil
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.Buffer
+import okio.BufferedSource
 import okio.ByteString
+import okio.InflaterSource
+import okio.buffer
+import okio.source
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.Executors
@@ -71,7 +74,7 @@ class PlayerDanmuClientListener(
     override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
         if (isClosed) return
         try {
-            parsePackage(bytes.toByteArray())
+            parsePackage(bytes)
         } catch (e: Exception) {
             Log.e(TAG, "Danmu WS parse error: ${e.message}")
         }
@@ -134,95 +137,65 @@ class PlayerDanmuClientListener(
         heartbeatFuture = null
     }
 
-    private fun parsePackage(data: ByteArray) {
-        if (isClosed || data.size < 16) {
-            return
-        }
-        val buffer = ByteBuffer.wrap(data)
-        val totalSize = buffer.int
-        val headerSize = buffer.short.toInt() and 0xFFFF
-        val protocolVersion = buffer.short.toInt() and 0xFFFF
-        val actionCode = buffer.int
-        val sequence = buffer.int
+    private fun parsePackage(bytes: ByteString) {
+        if (bytes.size < 16) return
+        val packet = Buffer().write(bytes)
+        packet.skip(4) // Packet length
+        val headerSize = packet.readShort().toInt() and 0xffff
+        val version = packet.readShort().toInt() and 0xffff
+        val action = packet.readInt()
+        if (headerSize !in 16..bytes.size) return
+        packet.skip((headerSize - 12).toLong()) // Sequence and any extended header
 
-        when (actionCode) {
+        when (action) {
             8 -> {
                 Log.d(TAG, "Auth success")
                 startHeartbeat()
             }
-            5 -> {
-                val payload = data.copyOfRange(headerSize, data.size)
-                when (protocolVersion) {
-                    0, 1 -> handlePlainPackage(payload)
-                    3 -> {
-                        val decompressed = decompressBrotli(payload)
-                        if (decompressed != null) {
-                            parseDecompressedStream(decompressed)
-                        }
-                    }
-                    2 -> {
-                        val decompressed = inflate(payload)
-                        if (decompressed != null) {
-                            parseDecompressedStream(decompressed)
-                        }
-                    }
-                }
+            5 -> when (version) {
+                0, 1 -> handlePlainPackage(packet.readUtf8())
+                2 -> InflaterSource(packet, Inflater()).buffer().use(::parseDecompressedStream)
+                3 -> BrotliInputStream(packet.inputStream()).source().buffer().use(::parseDecompressedStream)
             }
-            3 -> {
-                val viewers = ByteBuffer.wrap(data, headerSize, 4).int
-                callback.onlineNumber = viewers.toString()
-            }
+            3 -> callback.onlineNumber = packet.readInt().toString()
         }
     }
 
-    private fun parseDecompressedStream(data: ByteArray) {
-        if (isClosed) return
-        var offset = 0
-        while (offset + 16 <= data.size) {
-            val buffer = ByteBuffer.wrap(data, offset, 16)
-            val packetLen = buffer.int
-            val headerLen = buffer.short.toInt() and 0xFFFF
-            val protoVer = buffer.short.toInt() and 0xFFFF
-            val action = buffer.int
-            val seq = buffer.int
-
-            if (packetLen < 16 || offset + packetLen > data.size) {
-                break
-            }
-
-            val bodyOffset = offset + headerLen
-            val bodyLen = packetLen - headerLen
-            if (bodyLen > 0 && bodyOffset + bodyLen <= data.size) {
-                if (action == 5) {
+    private fun parseDecompressedStream(source: BufferedSource) {
+        while (!isClosed && source.request(16)) {
+            val packetSize = source.readInt()
+            val headerSize = source.readShort().toInt() and 0xffff
+            source.skip(2) // Protocol version
+            val action = source.readInt()
+            if (headerSize !in 16..packetSize) return
+            source.skip((headerSize - 12).toLong())
+            val bodySize = (packetSize - headerSize).toLong()
+            when {
+                action == 5 && bodySize > 0 -> {
+                    val text = source.readUtf8(bodySize)
                     try {
-                        val jsonStr = String(data, bodyOffset, bodyLen, StandardCharsets.UTF_8)
-                        val obj = JSONObject(jsonStr)
-                        val cmd = obj.optString("cmd", "")
-                        handleCmd(cmd, obj)
+                        val obj = JSONObject(text)
+                        handleCmd(obj.optString("cmd", ""), obj)
                     } catch (e: Exception) {
                         Log.e(TAG, "Failed to parse JSON packet", e)
                     }
-                } else if (action == 3) {
-                    try {
-                        val viewers = ByteBuffer.wrap(data, bodyOffset, 4).int
-                        callback.onlineNumber = viewers.toString()
-                    } catch (_: Exception) {}
                 }
+                action == 3 && bodySize >= 4 -> {
+                    callback.onlineNumber = source.readInt().toString()
+                    source.skip(bodySize - 4)
+                }
+                else -> source.skip(bodySize)
             }
-            offset += packetLen
         }
     }
 
-    private fun handlePlainPackage(data: ByteArray) {
+    private fun handlePlainPackage(text: String) {
         if (isClosed) return
         try {
-            val jsonStr = String(data, StandardCharsets.UTF_8)
-            val obj = JSONObject(jsonStr)
-            val cmd = obj.optString("cmd", "")
-            handleCmd(cmd, obj)
+            val obj = JSONObject(text)
+            handleCmd(obj.optString("cmd", ""), obj)
         } catch (_: Exception) {
             try {
-                val text = String(data, StandardCharsets.UTF_8)
                 var pos = 0
                 while (pos < text.length) {
                     val jsonStart = text.indexOf('{', pos)
@@ -374,43 +347,6 @@ class PlayerDanmuClientListener(
                     callback.updateTitle(title)
                 }
             }
-        }
-    }
-
-    private fun inflate(data: ByteArray): ByteArray? {
-        return try {
-            val inflater = Inflater()
-            inflater.setInput(data)
-            val output = ByteArrayOutputStream()
-            val buffer = ByteArray(1024)
-            while (!inflater.finished()) {
-                val count = inflater.inflate(buffer)
-                if (count == 0) break
-                output.write(buffer, 0, count)
-            }
-            inflater.end()
-            output.toByteArray()
-        } catch (e: Exception) {
-            Log.e(TAG, "Inflate failed", e)
-            null
-        }
-    }
-
-    private fun decompressBrotli(data: ByteArray): ByteArray? {
-        return try {
-            val bais = ByteArrayInputStream(data)
-            val brotliStream = BrotliInputStream(bais)
-            val baos = ByteArrayOutputStream()
-            val buffer = ByteArray(4096)
-            var len: Int
-            while (brotliStream.read(buffer).also { len = it } != -1) {
-                baos.write(buffer, 0, len)
-            }
-            brotliStream.close()
-            baos.toByteArray()
-        } catch (e: Exception) {
-            Log.e(TAG, "Brotli decompress failed", e)
-            null
         }
     }
 

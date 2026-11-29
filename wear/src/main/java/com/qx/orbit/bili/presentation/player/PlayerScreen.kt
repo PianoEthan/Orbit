@@ -731,7 +731,8 @@ fun PlayerScreen(
                 } else playerData.videoUrl
             } else playerData.videoUrl
 
-            if (!isLive && !isLocal) {
+            // Audio-only playback prepares an empty overlay. Returning to video reloads the timed comments.
+            if (!isAudioPlayer && !isLive && !isLocal) {
                 val danmakuSegments = DanmakuApi.getVideoDanmakuSegments(playerData.aid, playerData.cid)
                 if (!currentLoad()) return@LaunchedEffect
                 val parser = createProtobufParser()
@@ -763,7 +764,7 @@ fun PlayerScreen(
                 danmakuConfig = config
                 danmakuPlayer.prepare(parser, config)
                 danmakuPlayer.enableDrawingCache(false)
-            } else if (isLocal) {
+            } else if (!isAudioPlayer && isLocal) {
                 val config = createDanmakuConfig().apply {
                     val duplicateMergingEnabled = SharedPreferencesUtil.getBoolean("player_danmaku_mergeduplicate", false)
                     val allowOverlap = SharedPreferencesUtil.getBoolean("player_danmaku_allowoverlap", true)
@@ -1169,16 +1170,14 @@ fun PlayerScreen(
     }
 
     if (isAudioPlayer) {
-        val audioSubtitle by viewModel.currentSubtitle.collectAsState()
         AudioPlayerScreen(
             viewModel = viewModel,
             playerData = playerData,
             mediaPlayer = mediaPlayer,
             audioManager = audioManager,
             isPlaying = isPlaying,
-            currentProgress = currentProgress,
+            currentProgressProvider = { currentProgress },
             totalDuration = totalDuration,
-            currentSubtitle = audioSubtitle,
             currentSubtitleId = currentSubtitleId,
             playbackSpeed = playbackSpeed,
             subtitleLinks = subtitleLinks,

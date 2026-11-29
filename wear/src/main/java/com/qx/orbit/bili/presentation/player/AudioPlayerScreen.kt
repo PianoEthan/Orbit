@@ -26,6 +26,8 @@ import androidx.compose.runtime.Composable
 import com.qx.orbit.bili.presentation.ui.components.RoundToast
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -35,7 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -90,8 +92,8 @@ import kotlin.time.Duration.Companion.milliseconds
 private const val AUDIO_HOLD_SEEK_ENABLED_KEY = "player_audio_longpress_seek"
 private const val AUDIO_HOLD_SEEK_HINT_KEY = "player_audio_longpress_seek_hint"
 
-private fun formatAudioTime(timeMs: Long): String {
-    val totalSeconds = timeMs.coerceAtLeast(0L) / 1000
+private fun formatAudioSeconds(secondsToDisplay: Long): String {
+    val totalSeconds = secondsToDisplay.coerceAtLeast(0L)
     val hours = totalSeconds / 3600
     val minutes = (totalSeconds % 3600) / 60
     val seconds = totalSeconds % 60
@@ -107,9 +109,8 @@ fun AudioPlayerScreen(
     mediaPlayer: OrbitPlayer,
     audioManager: AudioManager,
     isPlaying: Boolean,
-    currentProgress: Long,
+    currentProgressProvider: () -> Long,
     totalDuration: Long,
-    currentSubtitle: String?,
     currentSubtitleId: Long,
     playbackSpeed: Float,
     subtitleLinks: Array<com.qx.orbit.bili.data.model.SubtitleLink>,
@@ -142,7 +143,7 @@ fun AudioPlayerScreen(
     }
 
     fun startHoldSeek(rewind: Boolean) {
-        holdAnchorMs = currentProgress.coerceIn(0L, totalDuration)
+        holdAnchorMs = currentProgressProvider().coerceIn(0L, totalDuration)
         holdRewind = rewind
         holdStartedAtMs = SystemClock.elapsedRealtime()
         hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -210,6 +211,7 @@ fun AudioPlayerScreen(
     Box(modifier = Modifier.fillMaxSize()) {
     com.google.android.horologist.media.ui.material3.screens.player.PlayerScreen(
         mediaDisplay = {
+            val currentSubtitle by viewModel.currentSubtitle.collectAsState()
             // 铺满顶部整块区域，长按快进的命中范围就不只是标题条
             Box(
                 modifier = Modifier
@@ -223,17 +225,17 @@ fun AudioPlayerScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 36.dp)
                         .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    0f to Color.Transparent,
-                                    0.1f to Color.Black,
-                                    0.9f to Color.Black,
-                                    1f to Color.Transparent
-                                ),
-                                blendMode = BlendMode.DstIn
+                        .drawWithCache {
+                            val fade = Brush.horizontalGradient(
+                                0f to Color.Transparent,
+                                0.1f to Color.Black,
+                                0.9f to Color.Black,
+                                1f to Color.Transparent
                             )
+                            onDrawWithContent {
+                                drawContent()
+                                drawRect(brush = fade, blendMode = BlendMode.DstIn)
+                            }
                         }
                 ) {
                     Text(
@@ -254,8 +256,12 @@ fun AudioPlayerScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = if (currentSubtitle != null) playerData.title else
-                                "${formatAudioTime(currentProgress)} / ${formatAudioTime(totalDuration)}",
+                            text = if (currentSubtitle != null) playerData.title else {
+                                val seconds by remember(currentProgressProvider) {
+                                    derivedStateOf { currentProgressProvider() / 1000 }
+                                }
+                                "${formatAudioSeconds(seconds)} / ${formatAudioSeconds(totalDuration / 1000)}"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                             maxLines = 1
@@ -265,6 +271,7 @@ fun AudioPlayerScreen(
             }
         },
         controlButtons = {
+            val currentProgress = currentProgressProvider()
             val trackPosition = TrackPositionUiModel.Actual(
                 percent = if (totalDuration > 0) currentProgress.toFloat() / totalDuration else 0f,
                 duration = totalDuration.milliseconds,
@@ -598,13 +605,13 @@ private fun AudioHoldSeekOverlay(
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                text = if (rewind) "快退 -${formatAudioTime(offsetMs)}" else "快进 +${formatAudioTime(offsetMs)}",
+                text = if (rewind) "快退 -${formatAudioSeconds(offsetMs / 1000)}" else "快进 +${formatAudioSeconds(offsetMs / 1000)}",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "${formatAudioTime(targetMs)} / ${formatAudioTime(durationMs)}",
+                text = "${formatAudioSeconds(targetMs / 1000)} / ${formatAudioSeconds(durationMs / 1000)}",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
