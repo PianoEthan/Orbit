@@ -44,6 +44,7 @@ internal fun Modifier.playerGestures(callbacks: PlayerGestureCallbacks): Modifie
             var holding = false
             suspend fun AwaitPointerEventScope.track(down: PointerInputChange, secondTap: Boolean): Boolean {
                 var gesture = PlayerDragGesture.None
+                val holdWait = PlayerHoldWaitState()
                 val pointers = PlayerPointerSequence(down.id.value)
                 var transforming = false
                 var transformPan = Offset.Zero
@@ -52,12 +53,12 @@ internal fun Modifier.playerGestures(callbacks: PlayerGestureCallbacks): Modifie
                 val deadline = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
                 while (true) {
                     val remaining = deadline - currentEvent.changes.maxOf { it.uptimeMillis }
-                    val waitingForHold = !secondTap && !holding && gesture == PlayerDragGesture.None
+                    val waitingForHold = holdWait.shouldWait(secondTap, holding, gesture)
                     val event = if (waitingForHold) {
                         if (remaining <= 0L) null else withTimeoutOrNull(remaining) { awaitPointerEvent() }
                     } else awaitPointerEvent()
                     if (event == null) {
-                        if (latest.canLongPress) {
+                        if (holdWait.timeout(latest.canLongPress) == HoldTimeoutAction.StartLongPress) {
                             holding = true
                             latest.onLongPress(true)
                         }

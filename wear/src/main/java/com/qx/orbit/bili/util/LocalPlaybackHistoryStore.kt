@@ -12,8 +12,11 @@ object LocalPlaybackHistoryStore {
     private const val KEY_PROGRESS_SUFFIX = "_progress"
     private const val KEY_DURATION_SUFFIX = "_duration"
     private const val KEY_TIMESTAMP_SUFFIX = "_timestamp"
+    private const val SAVE_INTERVAL_MS = 10_000L
 
     private var prefs: SharedPreferences? = null
+    private val lastSavedAt = HashMap<String, Long>()
+    private var clock: () -> Long = System::currentTimeMillis
 
     fun init(context: Context) {
         if (prefs == null) {
@@ -21,8 +24,10 @@ object LocalPlaybackHistoryStore {
         }
     }
 
-    fun init(preferences: SharedPreferences) {
+    fun init(preferences: SharedPreferences, clock: () -> Long = System::currentTimeMillis) {
         prefs = preferences
+        this.clock = clock
+        synchronized(lastSavedAt) { lastSavedAt.clear() }
     }
 
     private fun getSharedPrefs(): SharedPreferences? {
@@ -43,10 +48,16 @@ object LocalPlaybackHistoryStore {
      * 保存本地播放进度
      * 当视频播放到末尾（超过98%或距结束不足3秒）时，自动重置进度为0，下次从头播放。
      */
-    fun saveProgress(cid: Long, localUri: String?, progressMs: Long, durationMs: Long) {
+    fun saveProgress(cid: Long, localUri: String?, progressMs: Long, durationMs: Long, force: Boolean = false) {
         val key = buildKey(cid, localUri)
         if (key.isEmpty()) return
         val sp = getSharedPrefs() ?: return
+        val now = clock()
+        synchronized(lastSavedAt) {
+            val previous = lastSavedAt[key]
+            if (!force && previous != null && now - previous < SAVE_INTERVAL_MS) return
+            lastSavedAt[key] = now
+        }
 
         val isFinished = durationMs > 5000L && (progressMs >= durationMs - 3000L || progressMs >= (durationMs * 0.98f).toLong())
         val finalProgress = if (isFinished) 0L else progressMs.coerceAtLeast(0L)
@@ -54,7 +65,7 @@ object LocalPlaybackHistoryStore {
         sp.edit()
             .putLong(key + KEY_PROGRESS_SUFFIX, finalProgress)
             .putLong(key + KEY_DURATION_SUFFIX, durationMs.coerceAtLeast(0L))
-            .putLong(key + KEY_TIMESTAMP_SUFFIX, System.currentTimeMillis())
+            .putLong(key + KEY_TIMESTAMP_SUFFIX, now)
             .apply()
     }
 
@@ -95,6 +106,7 @@ object LocalPlaybackHistoryStore {
             ?.remove(key + KEY_DURATION_SUFFIX)
             ?.remove(key + KEY_TIMESTAMP_SUFFIX)
             ?.apply()
+        synchronized(lastSavedAt) { lastSavedAt.remove(key) }
     }
 
     /**
@@ -102,5 +114,6 @@ object LocalPlaybackHistoryStore {
      */
     fun clear() {
         getSharedPrefs()?.edit()?.clear()?.apply()
+        synchronized(lastSavedAt) { lastSavedAt.clear() }
     }
 }

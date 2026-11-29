@@ -10,6 +10,7 @@ class LocalPlaybackHistoryStoreTest {
 
     private class FakeSharedPreferences : SharedPreferences {
         private val data = ConcurrentHashMap<String, Any>()
+        var writes = 0
 
         override fun getAll(): Map<String, *> = HashMap(data)
         override fun getString(key: String?, defValue: String?): String? = data[key] as? String ?: defValue
@@ -43,6 +44,7 @@ class LocalPlaybackHistoryStoreTest {
             }
 
             override fun apply() {
+                prefs.writes++
                 if (clear) prefs.data.clear()
                 for ((k, v) in temp) {
                     if (v == null) prefs.data.remove(k) else prefs.data[k] = v
@@ -58,6 +60,40 @@ class LocalPlaybackHistoryStoreTest {
         fakePrefs = FakeSharedPreferences()
         LocalPlaybackHistoryStore.init(fakePrefs)
         LocalPlaybackHistoryStore.clear()
+        fakePrefs.writes = 0
+    }
+
+    @Test
+    fun fortyPollsWriteAtMostOncePerTenSecondsAndForceFlushAlwaysWrites() {
+        var now = 0L
+        LocalPlaybackHistoryStore.init(fakePrefs) { now }
+        LocalPlaybackHistoryStore.clear()
+        fakePrefs.writes = 0
+        repeat(40) {
+            LocalPlaybackHistoryStore.saveProgress(3001L, null, it * 300L, 120_000L)
+            now += 300L
+        }
+        assertEquals(2, fakePrefs.writes)
+        LocalPlaybackHistoryStore.saveProgress(3001L, null, 15_000L, 120_000L, force = true)
+        assertEquals(3, fakePrefs.writes)
+        assertEquals(15_000L, LocalPlaybackHistoryStore.getProgressMs(3001L, null))
+    }
+
+    @Test
+    fun switchingEpisodesDoesNotThrottleOrOverwriteAnotherKey() {
+        var now = 0L
+        LocalPlaybackHistoryStore.init(fakePrefs) { now }
+        LocalPlaybackHistoryStore.saveProgress(3002L, null, 10_000L, 60_000L)
+        LocalPlaybackHistoryStore.saveProgress(3003L, null, 20_000L, 90_000L)
+        LocalPlaybackHistoryStore.saveProgress(3002L, null, 11_000L, 60_000L, force = true)
+        assertEquals(11_000L, LocalPlaybackHistoryStore.getProgressMs(3002L, null))
+        assertEquals(20_000L, LocalPlaybackHistoryStore.getProgressMs(3003L, null))
+    }
+
+    @Test
+    fun forcedCompletionResetsAtNinetyEightPercent() {
+        LocalPlaybackHistoryStore.saveProgress(3004L, null, 59_000L, 60_000L, force = true)
+        assertEquals(0L, LocalPlaybackHistoryStore.getProgressMs(3004L, null))
     }
 
     @Test

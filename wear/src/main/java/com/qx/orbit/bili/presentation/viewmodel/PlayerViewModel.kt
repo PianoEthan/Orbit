@@ -256,19 +256,38 @@ class PlayerViewModel(
      * Read position directly from player, bypassing the currentProgress flow
      * which may be zeroed by heartbeat loop during player reset.
      */
-    fun savePosition(): Long {
-        val pos = if (::_player.isInitialized && _isPrepared.value) {
+    fun readPosition(): Long {
+        return if (::_player.isInitialized && _isPrepared.value) {
             try { _player.currentPosition } catch (_: Exception) { 0L }
         } else _currentProgress.value
-        if (isLocal && pos > 0L) {
-            val data = _playerData.value
-            com.qx.orbit.bili.util.LocalPlaybackHistoryStore.saveProgress(
-                cid = data.cid,
-                localUri = data.videoUrl,
-                progressMs = pos,
-                durationMs = _totalDuration.value
-            )
-        }
+    }
+
+    fun recordLocalProgress(progressMs: Long = readPosition()) {
+        if (!isLocal || progressMs <= 0L) return
+        val data = _playerData.value
+        com.qx.orbit.bili.util.LocalPlaybackHistoryStore.saveProgress(
+            cid = data.cid,
+            localUri = data.videoUrl,
+            progressMs = progressMs,
+            durationMs = _totalDuration.value,
+        )
+    }
+
+    private fun flushLocalProgress(progressMs: Long) {
+        if (!isLocal) return
+        val data = _playerData.value
+        com.qx.orbit.bili.util.LocalPlaybackHistoryStore.saveProgress(
+            cid = data.cid,
+            localUri = data.videoUrl,
+            progressMs = progressMs,
+            durationMs = _totalDuration.value,
+            force = true,
+        )
+    }
+
+    fun savePosition(): Long {
+        val pos = readPosition()
+        flushLocalProgress(pos)
         return pos
     }
 
@@ -564,12 +583,7 @@ class PlayerViewModel(
             return
         }
         if (isLocal) {
-            com.qx.orbit.bili.util.LocalPlaybackHistoryStore.saveProgress(
-                cid = data.cid,
-                localUri = data.videoUrl,
-                progressMs = _totalDuration.value,
-                durationMs = _totalDuration.value
-            )
+            flushLocalProgress(_totalDuration.value)
         } else if (!isLive) {
             viewModelScope.launch(Dispatchers.IO) {
                 try {
@@ -651,6 +665,7 @@ class PlayerViewModel(
         val target = ms.coerceIn(0L, _totalDuration.value)
         _player.seekTo(target)
         _currentProgress.value = target
+        flushLocalProgress(target)
         playbackEnded = false
         if (interaction.state.value.interactive) {
             interaction.observe(target, _totalDuration.value, false, monotonicMs(), false, discontinuity = true)
@@ -661,7 +676,7 @@ class PlayerViewModel(
         if (released || !_isPrepared.value || isLive || _totalDuration.value <= 0L || !deltaMs.isFinite()) return null
         val now = System.nanoTime()
         val position = relativeSeekTargetMs?.takeIf { now - lastRelativeSeekNanos < 500_000_000L }
-            ?: savePosition()
+            ?: readPosition()
         val target = (position.toDouble() + deltaMs).coerceIn(0.0, _totalDuration.value.toDouble()).toLong()
         seekTo(target)
         relativeSeekTargetMs = target
@@ -802,13 +817,7 @@ class PlayerViewModel(
                 if (!isLocal) {
                     reportProgress()
                 } else {
-                    val data = _playerData.value
-                    com.qx.orbit.bili.util.LocalPlaybackHistoryStore.saveProgress(
-                        cid = data.cid,
-                        localUri = data.videoUrl,
-                        progressMs = _currentProgress.value,
-                        durationMs = _totalDuration.value
-                    )
+                    recordLocalProgress(_currentProgress.value)
                 }
             }
         }

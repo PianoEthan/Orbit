@@ -1,7 +1,9 @@
 package com.qx.orbit.bili.presentation.player
 
+import android.media.session.PlaybackState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -110,6 +112,62 @@ class PlayerInteractionLogicTest {
         pointers.update(listOf(2L, 3L))
         assertEquals(2L, pointers.activePointer)
         assertTrue(pointers.isTransform)
+    }
+
+    @Test
+    fun playbackStatePublishesPlayingPositionSpeedAndAllAllowedActions() {
+        val spec = playerPlaybackStateSpec(12_345L, true, 1.5f, canSeek = true, canSkipEpisodes = true)
+        assertEquals(PlaybackState.STATE_PLAYING, spec.state)
+        assertEquals(12_345L, spec.positionMs)
+        assertEquals(1.5f, spec.speed, 0f)
+        assertEquals(
+            PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
+                PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO,
+            spec.actions
+        )
+    }
+
+    @Test
+    fun pausedPlaybackOmitsBlockedActions() {
+        val spec = playerPlaybackStateSpec(0L, false, 1f, canSeek = false, canSkipEpisodes = false)
+        assertEquals(PlaybackState.STATE_PAUSED, spec.state)
+        assertEquals(
+            PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE,
+            spec.actions
+        )
+    }
+
+    @Test
+    fun playbackActionsRespectSeekAndEpisodeBoundsIndependently() {
+        val seekOnly = playerPlaybackStateSpec(0L, true, 1f, canSeek = true, canSkipEpisodes = false)
+        assertEquals(
+            PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
+                PlaybackState.ACTION_SEEK_TO,
+            seekOnly.actions
+        )
+        val episodesOnly = playerPlaybackStateSpec(0L, true, 1f, canSeek = false, canSkipEpisodes = true)
+        assertEquals(
+            PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
+                PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS,
+            episodesOnly.actions
+        )
+    }
+
+    @Test
+    fun holdTimeoutTransitionsToPointerWaitExactlyOnce() {
+        val state = PlayerHoldWaitState()
+        assertTrue(state.shouldWait(secondTap = false, holding = false, gesture = PlayerDragGesture.None))
+        assertEquals(HoldTimeoutAction.WaitForPointer, state.timeout(canLongPress = false))
+        assertFalse(state.shouldWait(secondTap = false, holding = false, gesture = PlayerDragGesture.None))
+        assertNull(state.timeout(canLongPress = false))
+    }
+
+    @Test
+    fun allowedLongPressStartsOnlyOnceAndThenWaitsForPointer() {
+        val state = PlayerHoldWaitState()
+        assertEquals(HoldTimeoutAction.StartLongPress, state.timeout(canLongPress = true))
+        assertNull(state.timeout(canLongPress = true))
+        assertFalse(state.shouldWait(secondTap = false, holding = true, gesture = PlayerDragGesture.None))
     }
 
     private fun drag(dx: Float, dy: Float, second: Boolean = false, enabled: Boolean = true) =
