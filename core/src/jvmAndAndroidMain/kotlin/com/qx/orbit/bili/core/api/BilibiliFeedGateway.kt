@@ -23,6 +23,7 @@ class BilibiliFeedGateway(
 
     private suspend fun loadFeedData(feed: CoreFeed, page: Int): List<CoreVideo> {
         require(page > 0)
+        val effectiveCookie = BilibiliDeviceFingerprint.attachIfMissing(cookieProvider())
         val url = when (feed) {
             CoreFeed.RECOMMEND -> client.signedBilibiliUrl(
                 "https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd",
@@ -35,12 +36,12 @@ class BilibiliFeedGateway(
                     "web_location" to "1430650",
                     "ps" to "20",
                 ),
+                effectiveCookie,
             )
             CoreFeed.POPULAR -> "https://api.bilibili.com/x/web-interface/popular".toHttpUrl().newBuilder()
                 .addQueryParameter("pn", page.toString()).addQueryParameter("ps", "20").build().toString()
         }
 
-        val effectiveCookie = BilibiliDeviceFingerprint.attachIfMissing(cookieProvider())
         val data = client.getBilibiliJson(url, cookie = effectiveCookie).requireBilibiliData()
         val items = data.getAsJsonArray("item") ?: data.getAsJsonArray("list") ?: return emptyList()
         return items.mapNotNull { it.asJsonObject.toCoreVideo() }

@@ -88,7 +88,7 @@ class BilibiliVideoGateway(
         }.getOrNull()
         if (primary != null && (primary.replies.size > 3 || primary.nextOffset == null)) return primary
         val fallback = runCatching {
-            val url = client.signedBilibiliUrl("https://api.bilibili.com/x/v2/reply/wbi/main", params + ("web_location" to "1315875"))
+            val url = client.signedBilibiliUrl("https://api.bilibili.com/x/v2/reply/wbi/main", params + ("web_location" to "1315875"), cookie)
             parseReplyPage(client.getBilibiliJson(url, cookie).requireBilibiliData(), offset)
         }.getOrNull()
         return when {

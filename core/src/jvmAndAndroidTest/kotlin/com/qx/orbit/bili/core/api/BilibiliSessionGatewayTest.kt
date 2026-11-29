@@ -5,10 +5,23 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
+import java.util.UUID
 
 class BilibiliSessionGatewayTest {
+
+    @Before
+    fun setUp() {
+        BilibiliDeviceFingerprint.clear()
+    }
+
+    @After
+    fun tearDown() {
+        BilibiliDeviceFingerprint.clear()
+    }
 
     @Test
     fun mergeCookieStringCombinesAndDeduplicatesKeys() {
@@ -85,5 +98,34 @@ class BilibiliSessionGatewayTest {
 
         gateway.initializeSession()
         assertTrue(saved.contains("buvid3=fallback_b3"))
+    }
+
+    @Test
+    fun localBuvidFallbackIsStableInShapeAndPersistedWhenBothEndpointsFail() = runBlocking {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(503).message("offline")
+                .body("offline".toResponseBody()).build()
+        }.build()
+        var saved = ""
+        val gateway = BilibiliSessionGateway(
+            client = client,
+            cookieProvider = { "" },
+            cookieSaver = { saved = it },
+            randomUuid = { UUID.fromString("12345678-1234-1234-1234-123456789abc") },
+            randomSuffix = { 42 },
+            clock = { 1_700_000_000_000L },
+        )
+        gateway.initializeSession()
+        val buvid3 = parseCookieValue(saved, "buvid3")
+        assertEquals("12345678-1234-1234-1234-123456789ABC00042infoc", buvid3)
+        assertEquals("1700000000", parseCookieValue(saved, "b_nut"))
+        assertEquals(buvid3, BilibiliDeviceFingerprint.current()["buvid3"])
+    }
+
+    @Test
+    fun existingBuvidDoesNotGetLocalCredentialsAdded() {
+        val cookie = "buvid3=already; SESSDATA=session"
+        BilibiliDeviceFingerprint.cache(mapOf("buvid3" to "other", "b_nut" to "1"))
+        assertEquals(cookie, BilibiliDeviceFingerprint.attachIfMissing(cookie))
     }
 }

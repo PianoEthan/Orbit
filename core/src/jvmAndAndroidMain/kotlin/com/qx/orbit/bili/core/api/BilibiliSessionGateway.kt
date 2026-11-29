@@ -1,7 +1,10 @@
 package com.qx.orbit.bili.core.api
 
-import com.google.gson.JsonObject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
@@ -34,12 +37,17 @@ class BilibiliSessionGateway(
         .build(),
     private val cookieProvider: () -> String = { "" },
     private val cookieSaver: (String) -> Unit = {},
+    private val randomUuid: () -> UUID = UUID::randomUUID,
+    private val randomSuffix: () -> Int = { (0..99_999).random() },
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : SessionGateway {
-    override suspend fun initializeSession() {
+    private val sessionMutex = Mutex()
+
+    override suspend fun initializeSession() = sessionMutex.withLock {
         val current = cookieProvider()
         val buvid3 = parseCookieValue(current, "buvid3")
-        if (buvid3.isNotBlank()) return
-        val fetched = fetchBuvids() ?: return
+        if (buvid3.isNotBlank()) return@withLock
+        val fetched = fetchBuvids() ?: return@withLock
         val merged = mergeCookieString(current, fetched)
         if (merged != current) {
             cookieSaver(merged)
@@ -63,24 +71,41 @@ class BilibiliSessionGateway(
                 }
             }
             fallbackBuvid()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             fallbackBuvid()
         }
     }
 
-    private suspend fun fallbackBuvid(): Map<String, String>? = try {
-        val json = client.getBilibiliJson("https://api.bilibili.com/x/web-frontend/getbuvid")
-        if (json.get("code")?.asInt == 0) {
-            val data = json.getAsJsonObject("data")
-            val buvid = data?.get("buvid")?.takeUnless { it.isJsonNull }?.asString.orEmpty()
-            if (buvid.isNotBlank()) {
-                val map = mapOf("buvid3" to buvid)
-                BilibiliDeviceFingerprint.cache(map)
-                map
-            } else null
-        } else null
-    } catch (_: Exception) {
-        null
+    private suspend fun fallbackBuvid(): Map<String, String>? {
+        return try {
+            val json = client.getBilibiliJson("https://api.bilibili.com/x/web-frontend/getbuvid")
+            if (json.get("code")?.asInt == 0) {
+                val data = json.getAsJsonObject("data")
+                val buvid = data?.get("buvid")?.takeUnless { it.isJsonNull }?.asString.orEmpty()
+                if (buvid.isNotBlank()) {
+                    val map = mapOf("buvid3" to buvid)
+                    BilibiliDeviceFingerprint.cache(map)
+                    return map
+                }
+            }
+            localBuvid()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            localBuvid()
+        }
+    }
+
+    private fun localBuvid(): Map<String, String> {
+        val suffix = randomSuffix().coerceIn(0, 99_999).toString().padStart(5, '0')
+        val map = mapOf(
+            "buvid3" to "${randomUuid().toString().uppercase()}$suffix" + "infoc",
+            "b_nut" to (clock() / 1000).toString(),
+        )
+        BilibiliDeviceFingerprint.cache(map)
+        return map
     }
 }
 

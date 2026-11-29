@@ -15,7 +15,7 @@ class BilibiliCreatorGateway(private val client: OkHttpClient = OkHttpClient()) 
     override suspend fun loadVideos(mid: Long, page: Int, cookie: String): CoreCreatorVideos {
         require(mid > 0 && page > 0)
         val url = client.signedBilibiliUrl("https://api.bilibili.com/x/space/wbi/arc/search", mapOf(
-            "mid" to "$mid", "pn" to "$page", "ps" to "30", "order" to "pubdate", "tid" to "0"))
+            "mid" to "$mid", "pn" to "$page", "ps" to "30", "order" to "pubdate", "tid" to "0"), cookie)
         val data = client.getBilibiliJson(url, cookie).requireBilibiliData()
         val list = data.get("list")?.takeIf { it.isJsonObject }?.asJsonObject?.get("vlist")?.takeIf { it.isJsonArray }?.asJsonArray
         val videos = list?.mapNotNull { it.takeIf { value -> value.isJsonObject }?.asJsonObject?.let { item ->

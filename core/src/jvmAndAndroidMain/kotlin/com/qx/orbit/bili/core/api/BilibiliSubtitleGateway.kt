@@ -7,7 +7,7 @@ import okhttp3.OkHttpClient
 class BilibiliSubtitleGateway(private val client: OkHttpClient = OkHttpClient()) : SubtitleGateway {
     override suspend fun loadTracks(video: CoreVideo, cookie: String): List<CoreSubtitleTrack> {
         require(video.id > 0 && video.cid > 0)
-        val url = client.signedBilibiliUrl("https://api.bilibili.com/x/player/wbi/v2", mapOf("aid" to "${video.id}", "cid" to "${video.cid}"))
+        val url = client.signedBilibiliUrl("https://api.bilibili.com/x/player/wbi/v2", mapOf("aid" to "${video.id}", "cid" to "${video.cid}"), cookie)
         val data = client.getBilibiliJson(url, cookie).requireBilibiliData()
         return data.get("subtitle")?.takeIf { it.isJsonObject }?.asJsonObject?.get("subtitles")?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull { entry ->
             val item = entry.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null

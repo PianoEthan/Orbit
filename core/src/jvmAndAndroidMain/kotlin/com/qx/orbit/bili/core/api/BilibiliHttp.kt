@@ -14,16 +14,31 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 internal const val BILIBILI_USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/122 Safari/537.36"
 
+class BilibiliHttpException(
+    val httpCode: Int,
+    val businessCode: Int? = null,
+    val retryAfterSeconds: Long? = null
+) : IllegalStateException(buildString {
+    append("HTTP ").append(httpCode)
+    businessCode?.let { append(" (code ").append(it).append(')') }
+    if (httpCode == 429) append("：请求过于频繁，请稍后重试")
+    if (httpCode == 412) append("：请求被风控拦截，请稍后重试")
+})
+
 internal suspend fun OkHttpClient.getBilibiliJson(url: String, cookie: String = ""): JsonObject {
+    val effectiveCookie = BilibiliDeviceFingerprint.attachIfMissing(cookie)
     val request = Request.Builder().url(url)
         .header("Referer", "https://www.bilibili.com/")
         .header("User-Agent", BILIBILI_USER_AGENT)
-        .apply { if (cookie.isNotBlank()) header("Cookie", cookie) }
+        .apply { if (effectiveCookie.isNotBlank()) header("Cookie", effectiveCookie) }
         .build()
     return executeBilibiliJson(request)
 }
@@ -60,6 +75,22 @@ internal suspend fun OkHttpClient.getBilibiliHtml(url: String, cookie: String = 
     return executeBilibiliText(request)
 }
 
+private fun parseBusinessCode(body: String): Int? = runCatching {
+    JsonParser.parseString(body).asJsonObject.get("code")
+        ?.takeUnless { it.isJsonNull }?.asInt
+}.getOrNull()
+
+private fun parseRetryAfterSeconds(value: String?, nowMillis: Long = System.currentTimeMillis()): Long? {
+    val trimmed = value?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    trimmed.toLongOrNull()?.let { return it.coerceAtLeast(0L) }
+    val format = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US).apply {
+        timeZone = TimeZone.getTimeZone("GMT")
+        isLenient = false
+    }
+    val timestamp = runCatching { format.parse(trimmed)?.time }.getOrNull() ?: return null
+    return ((timestamp - nowMillis) / 1000L).coerceAtLeast(0L)
+}
+
 private suspend fun OkHttpClient.executeBilibiliJson(request: Request): JsonObject {
     val body = executeBilibiliText(request)
     return withContext(Dispatchers.Default) { JsonParser.parseString(body).asJsonObject }
@@ -77,8 +108,15 @@ private suspend fun OkHttpClient.executeBilibiliText(request: Request): String {
             override fun onResponse(call: Call, response: Response) {
                 try {
                     val text = response.use {
-                        check(it.isSuccessful) { "HTTP ${it.code}" }
-                        it.body.string()
+                        val body = it.body?.string().orEmpty()
+                        if (!it.isSuccessful) {
+                            throw BilibiliHttpException(
+                                httpCode = it.code,
+                                businessCode = parseBusinessCode(body),
+                                retryAfterSeconds = parseRetryAfterSeconds(it.header("Retry-After"))
+                            )
+                        }
+                        body
                     }
                     continuation.resume(text)
                 } catch (exception: Exception) {
