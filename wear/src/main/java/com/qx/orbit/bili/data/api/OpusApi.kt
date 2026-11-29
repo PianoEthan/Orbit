@@ -206,6 +206,7 @@ object OpusApi {
             reply = stat?.comment?.count ?: 0,
             like = stat?.like?.count ?: 0,
             share = stat?.forward?.count ?: 0,
+            share_disabled = stat?.forward?.forbidden == true,
             liked = stat?.like?.status ?: false,
             favorite = stat?.favorite?.count ?: 0,
             favoured = stat?.favorite?.status ?: false,

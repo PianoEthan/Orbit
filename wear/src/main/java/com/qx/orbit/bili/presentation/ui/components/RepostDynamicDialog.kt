@@ -40,6 +40,25 @@ fun RepostDynamicDialog(
     onDismiss: () -> Unit,
     onSuccess: () -> Unit,
     viewModel: RepostDynamicViewModel = viewModel(key = "repost_${dynamic.dynamicId}")
+) = RepostDynamicDialog(
+    dynamicId = dynamic.dynamicId,
+    author = dynamic.userInfo?.name.orEmpty(),
+    preview = dynamic.content.ifBlank { dynamic.archiveTitle.ifBlank { dynamic.title } },
+    canForward = dynamic.canForward,
+    onDismiss = onDismiss,
+    onSuccess = onSuccess,
+    viewModel = viewModel
+)
+
+@Composable
+internal fun RepostDynamicDialog(
+    dynamicId: String,
+    author: String,
+    preview: String,
+    canForward: Boolean,
+    onDismiss: () -> Unit,
+    onSuccess: () -> Unit,
+    viewModel: RepostDynamicViewModel = viewModel(key = "repost_$dynamicId")
 ) {
     val text by viewModel.text.collectAsState()
     val state by viewModel.state.collectAsState()
@@ -76,8 +95,7 @@ fun RepostDynamicDialog(
                 item { ListHeader { Text("转发动态", color = MaterialTheme.colorScheme.primary) } }
                 item {
                     Text(
-                        text = "@${dynamic.userInfo?.name.orEmpty()}：" +
-                            dynamic.content.ifBlank { dynamic.archiveTitle.ifBlank { dynamic.title } },
+                        text = if (author.isBlank()) preview else "@$author：$preview",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 3,
@@ -109,9 +127,9 @@ fun RepostDynamicDialog(
                     Button(
                         onClick = {
                             focusManager.clearFocus()
-                            viewModel.send(dynamic.dynamicId)
+                            viewModel.send(dynamicId)
                         },
-                        enabled = !state.isSending && !state.sent && dynamic.canForward,
+                        enabled = !state.isSending && !state.sent && canForward,
                         modifier = Modifier.fillMaxWidth().adaptiveTransformedHeight(this, transformationSpec),
                         transformation = if (isRound) SurfaceTransformation(transformationSpec) else null
                     ) {

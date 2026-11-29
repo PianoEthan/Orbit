@@ -27,6 +27,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +63,7 @@ import androidx.wear.compose.foundation.pager.rememberPagerState
 import androidx.wear.compose.foundation.rotary.rotaryScrollable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Share
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.Icon
@@ -86,6 +88,7 @@ import com.qx.orbit.bili.data.model.OpusParagraph
 import com.qx.orbit.bili.data.model.Reply
 import com.qx.orbit.bili.presentation.theme.BiliPink
 import com.qx.orbit.bili.presentation.ui.components.CopyContentButton
+import com.qx.orbit.bili.presentation.ui.components.RepostDynamicDialog
 import com.qx.orbit.bili.presentation.ui.components.UserAvatar
 import com.qx.orbit.bili.presentation.ui.components.UserNameText
 import com.qx.orbit.bili.presentation.viewmodel.OpusDetailViewModel
@@ -229,6 +232,9 @@ fun OpusContentPage(
     val transformationSpec = rememberTransformationSpec()
     val isRound = LocalScreenRound.current
     var showImageDialog by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
+    var showRepost by rememberSaveable(item.id) { mutableStateOf(false) }
+    val isDynamic = item.type == Opus.TYPE_DYNAMIC || item.type == Opus.TYPE_DYNAMIC_OLD_STYLE
+    val canForward = isDynamic && item.id > 0 && item.stats?.share_disabled != true
     
     val likeInteractionSource = remember { MutableInteractionSource() }
     val favInteractionSource = remember { MutableInteractionSource() }
@@ -467,7 +473,7 @@ fun OpusContentPage(
             }
         }
 
-        if (item.type == Opus.TYPE_DYNAMIC || item.type == Opus.TYPE_DYNAMIC_OLD_STYLE) {
+        if (isDynamic) {
             item {
                 val body = remember(item.paragraphs, item.content) {
                     item.paragraphs.orEmpty()
@@ -518,9 +524,47 @@ fun OpusContentPage(
                         )
                     }
                 }
+                if (isDynamic) {
+                    val repostInteractionSource = remember { MutableInteractionSource() }
+                    FilledIconButton(
+                        onClick = { showRepost = true },
+                        enabled = canForward,
+                        interactionSource = repostInteractionSource,
+                        modifier = Modifier.animateWidth(repostInteractionSource),
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Filled.Share, contentDescription = "转发动态")
+                            Text(formatCount(item.stats?.share ?: 0), style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp))
+                        }
+                    }
+                }
             }
         }
         item { Spacer(modifier = Modifier.height(32.dp)) }
+    }
+
+    if (showRepost && canForward) {
+        val preview = remember(item.title, item.content, item.paragraphs) {
+            item.title.ifBlank { item.content }.ifBlank {
+                item.paragraphs?.firstOrNull { it.textNodes.isNotEmpty() }
+                    ?.textNodes?.joinToString("") { it.text }.orEmpty()
+            }
+        }
+        RepostDynamicDialog(
+            dynamicId = item.id.toString(),
+            author = item.upInfo?.name.orEmpty(),
+            preview = preview,
+            canForward = canForward,
+            onDismiss = { showRepost = false },
+            onSuccess = {
+                showRepost = false
+                viewModel.onReposted(item.id)
+            }
+        )
     }
 }
 

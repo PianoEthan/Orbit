@@ -7,6 +7,7 @@ import com.qx.orbit.bili.data.api.OpusApi
 import com.qx.orbit.bili.data.api.ReplyApi
 import com.qx.orbit.bili.data.model.Opus
 import com.qx.orbit.bili.data.model.Reply
+import com.qx.orbit.bili.data.model.Stats
 import com.qx.orbit.bili.data.model.withReplyTopState
 import com.qx.orbit.bili.data.remote.CookieManager
 import kotlinx.coroutines.CancellationException
@@ -172,6 +173,14 @@ class OpusDetailViewModel : ViewModel() {
             } catch (e: Exception) {
                 e.printStackTrace()
             }
+        }
+    }
+
+    fun onReposted(opusId: Long) {
+        _opus.update { current ->
+            if (current?.id != opusId) return@update current
+            val stats = current.stats ?: Stats()
+            current.copy(stats = stats.copy(share = stats.share + 1))
         }
     }
 
