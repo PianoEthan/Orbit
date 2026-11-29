@@ -17,6 +17,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -484,7 +485,7 @@ object VideoDownloadManager {
         }
     }
 
-    private suspend fun downloadDanmaku(id: Long, context: Context, downloadDir: File) {
+    private suspend fun downloadDanmaku(id: Long, context: Context, downloadDir: File) = withContext(Dispatchers.IO) {
         val lock = synchronized(danmakuCacheLocks) {
             danmakuCacheLocks.getOrPut(id) { Mutex() }
         }
@@ -496,40 +497,14 @@ object VideoDownloadManager {
             }
             if (info.aid <= 0 || info.cid <= 0) return@withLock
 
-            val segments = DanmakuApi.getVideoDanmakuSegments(
-                aid = info.aid,
-                cid = info.cid,
-                requireComplete = true
-            )
-            if (segments.isEmpty()) return@withLock
-
-            val xmlBuilder = StringBuilder()
-            xmlBuilder.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<i>\n")
-            xmlBuilder.append("<chatserver>chat.bilibili.com</chatserver>\n")
-            xmlBuilder.append("<chatid>${info.cid}</chatid>\n")
-            xmlBuilder.append("<mission>0</mission>\n")
-            xmlBuilder.append("<maxlimit>8000</maxlimit>\n")
-            xmlBuilder.append("<state>0</state>\n")
-            xmlBuilder.append("<real_name>0</real_name>\n")
-            xmlBuilder.append("<source>k-v</source>\n")
-
-            segments.asSequence().flatMap { it.elems.asSequence() }.forEach { elem ->
-                // p="progress(s),mode,fontsize,color,timestamp,pool,hash,rowId"
-                val p = "${elem.progress / 1000f},${elem.mode},${elem.fontsize},${elem.color},${elem.ctime},${elem.pool},${elem.midHash},${elem.id}"
-                val content = elem.content
-                    .replace("&", "&amp;")
-                    .replace("<", "&lt;")
-                    .replace(">", "&gt;")
-                xmlBuilder.append("<d p=\"$p\">$content</d>\n")
+            val written = writeDanmakuCache(danmakuFile, info.cid) { appendSegment ->
+                DanmakuApi.forEachVideoDanmakuSegment(info.aid, info.cid, requireComplete = true, appendSegment) &&
+                    downloads.containsKey(id)
             }
-            xmlBuilder.append("</i>")
+            if (!written) return@withLock
 
-            val temporaryFile = File(downloadDir, "${info.filename}$DANMAKU_FILE_SUFFIX.tmp")
-            temporaryFile.writeText(xmlBuilder.toString())
-            temporaryFile.copyTo(danmakuFile, overwrite = true)
-            temporaryFile.delete()
-
-            downloads[id] = info.copy(danmakuCacheVersion = DANMAKU_CACHE_VERSION)
+            val current = downloads[id] ?: return@withLock
+            downloads[id] = current.copy(danmakuCacheVersion = DANMAKU_CACHE_VERSION)
             persistTasks(context)
         }
     }

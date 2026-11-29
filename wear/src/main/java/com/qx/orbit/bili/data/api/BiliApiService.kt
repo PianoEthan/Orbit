@@ -680,14 +680,16 @@ interface BiliApiService {
     suspend fun updateAck(@FieldMap fields: Map<String, String>): Result<JsonElement>
 
     companion object {
-        fun create(): BiliApiService {
+        private val instance: BiliApiService by lazy {
             val retrofit = retrofit2.Retrofit.Builder()
                 .baseUrl("https://api.bilibili.com/")
                 .client(HttpClient.client)
                 .addCallAdapterFactory(ResultCallAdapterFactory())
                 .addConverterFactory(retrofit2.converter.gson.GsonConverterFactory.create(GsonConfig.gson))
                 .build()
-            return retrofit.create(BiliApiService::class.java)
+            retrofit.create(BiliApiService::class.java)
         }
+
+        fun create(): BiliApiService = instance
     }
 }
