@@ -18,7 +18,13 @@ class BilibiliPlaybackGateway(
         return resolveStreamForSession(video, quality, preferProgressive, cookieProvider())
     }
 
-    private suspend fun resolveStreamForSession(video: CoreVideo, quality: Int, preferProgressive: Boolean, cookie: String): CorePlayback {
+    private suspend fun resolveStreamForSession(
+        video: CoreVideo,
+        quality: Int,
+        preferProgressive: Boolean,
+        cookie: String,
+        allowPgcDrmFallback: Boolean = true
+    ): CorePlayback {
         require(quality > 0)
         val resolved = if (video.cid > 0) video else details.loadDetails(video).video
         require(resolved.cid > 0) { "缺少视频分集信息" }
@@ -37,21 +43,36 @@ class BilibiliPlaybackGateway(
         } else {
             params["fnval"] = "144"
         }
+        if (cookie.isBlank()) params["try_look"] = "1"
         val data = if (resolved.episodeId > 0L) {
             params.remove("bvid")
             params["ep_id"] = resolved.episodeId.toString()
             params["avid"] = resolved.id.toString()
             params.remove("platform")
-            val url = "https://api.bilibili.com/pgc/player/web/playurl".toHttpUrl().newBuilder()
-                .apply { params.forEach { (key, value) -> addQueryParameter(key, value) } }.build()
-            val response = client.getBilibiliJson(url.toString(), cookie)
+            fun playUrl(endpoint: String): String = endpoint.toHttpUrl().newBuilder()
+                .apply { params.forEach { (key, value) -> addQueryParameter(key, value) } }
+                .build().toString()
+
+            val response = client.getBilibiliJson(playUrl("https://api.bilibili.com/pgc/player/web/playurl"), cookie)
             check(response.get("code")?.asInt == 0) { response.get("message")?.asString ?: "番剧播放解析失败" }
-            checkNotNull(response.get("result")?.takeIf { it.isJsonObject }?.asJsonObject
-                ?: response.get("data")?.takeIf { it.isJsonObject }?.asJsonObject) { "番剧播放数据为空" }
+            val result = checkNotNull(response.obj("result") ?: response.obj("data")) { "番剧播放数据为空" }
+            val videoInfo = result.obj("video_info")?.takeIf { it.hasPlayableStream() }
+            if (allowPgcDrmFallback && videoInfo == null && result.obj("arc")?.isDrm() == true) {
+                // 仅主端点明确标记 DRM 且没有可播放 video_info 时，允许一次 v2 回退。
+                val fallback = client.getBilibiliJson(
+                    playUrl("https://api.bilibili.com/pgc/player/web/v2/playurl"),
+                    cookie
+                )
+                check(fallback.get("code")?.asInt == 0) { fallback.get("message")?.asString ?: "番剧播放解析失败" }
+                val fallbackResult = checkNotNull(fallback.obj("result") ?: fallback.obj("data")) { "番剧播放数据为空" }
+                fallbackResult.obj("video_info")?.takeIf { it.hasPlayableStream() } ?: fallbackResult
+            } else {
+                videoInfo ?: result
+            }
         } else {
             // 未登录 try_look 可试看 1080p
             if (cookie.isBlank()) params["try_look"] = "1"
-            val url = client.signedBilibiliUrl("https://api.bilibili.com/x/player/wbi/playurl", params)
+            val url = client.signedBilibiliUrl("https://api.bilibili.com/x/player/wbi/playurl", params, cookie)
             client.getBilibiliJson(url, cookie = cookie).requireBilibiliData()
         }
         val descriptions = data.get("accept_description")?.takeIf { it.isJsonArray }?.asJsonArray
@@ -103,7 +124,7 @@ class BilibiliPlaybackGateway(
         val playback = CorePlayback(resolved, urls, actualQuality, available, audioUrl, videoBackups, audioBackups, segmentBackups, durations)
         if (!preferProgressive || audioUrl != null) return playback
         val alternative = try {
-            resolveStreamForSession(resolved, quality, false, cookie)
+            resolveStreamForSession(resolved, quality, false, cookie, allowPgcDrmFallback = false)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -114,8 +135,26 @@ class BilibiliPlaybackGateway(
             else playback.copy(qualities = mergedQualities)
     }
 
+    private fun JsonObject.obj(key: String): JsonObject? = get(key)?.takeIf { it.isJsonObject }?.asJsonObject
+
     private fun JsonObject.objects(key: String): List<JsonObject> =
         get(key)?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull { it.takeIf { item -> item.isJsonObject }?.asJsonObject }.orEmpty()
+
+    private fun JsonObject.hasPlayableStream(): Boolean {
+        if (objects("durl").any { normalizeUrl(it.text("url")).startsWith("https://") }) return true
+        val dash = obj("dash") ?: return false
+        val hasVideo = dash.objects("video").any {
+            it.mediaUrl().isNotBlank() && (it.text("codecs").startsWith("avc") || it.get("codecid")?.asInt == 7)
+        }
+        val hasAudio = dash.objects("audio").any {
+            it.mediaUrl().isNotBlank() &&
+                (it.text("codecs").startsWith("mp4a") || it.text("mimeType") == "audio/mp4" || it.text("mime_type") == "audio/mp4")
+        }
+        return hasVideo && hasAudio
+    }
+
+    private fun JsonObject.isDrm(): Boolean =
+        get("is_drm")?.takeUnless { it.isJsonNull }?.asBoolean == true
 
     private fun JsonObject.text(key: String): String = get(key)?.takeUnless { it.isJsonNull }?.asString.orEmpty()
     private fun JsonObject.bandwidth(): Long = get("bandwidth")?.takeUnless { it.isJsonNull }?.asLong ?: 0

@@ -66,6 +66,113 @@ class BilibiliSeasonGatewayTest {
         assertEquals(listOf("https://backup.test/ep12.mp4"), result.videoBackups)
     }
 
+    @Test fun pgcPlaybackAcceptsNestedVideoInfoAndGuestTryLook() = runBlocking {
+        val requests = mutableListOf<Request>()
+        val gateway = BilibiliPlaybackGateway(client { request ->
+            requests += request
+            assertEquals("/pgc/player/web/playurl", request.url.encodedPath)
+            assertEquals("1", request.url.queryParameter("try_look"))
+            """{"code":0,"result":{"arc":{"is_drm":false},"watch_progress":{"last_ep_id":12,"last_time":25},"video_info":{"quality":64,"durl":[{"url":"https://cdn.test/nested.mp4","length":90000}]}}}"""
+        }, cookieProvider = { "" })
+
+        val video = CoreVideo(2, "BV2", "第二集", "", "番剧", cid = 102, episodeId = 12, seasonId = 42)
+        val result = gateway.resolveStream(video, 80, false)
+        assertEquals(listOf("https://cdn.test/nested.mp4"), result.urls)
+        assertEquals(1, requests.size)
+    }
+
+    @Test fun drmWithoutPlayableVideoInfoFallsBackToV2Once() = runBlocking {
+        val requests = mutableListOf<Request>()
+        val gateway = BilibiliPlaybackGateway(client { request ->
+            requests += request
+            when (request.url.encodedPath) {
+                "/pgc/player/web/playurl" -> """{"code":0,"result":{"arc":{"is_drm":true},"video_info":{},"watch_progress":{"last_time":25}}}"""
+                "/pgc/player/web/v2/playurl" -> """{"code":0,"result":{"video_info":{"quality":64,"durl":[{"url":"https://cdn.test/v2.mp4","length":90000}]}}}"""
+                else -> error("Unexpected path: ${request.url.encodedPath}")
+            }
+        }, cookieProvider = { "SESSDATA=test" })
+
+        val video = CoreVideo(2, "BV2", "第二集", "", "番剧", cid = 102, episodeId = 12, seasonId = 42)
+        val result = gateway.resolveStream(video, 80, false)
+        assertEquals(listOf("https://cdn.test/v2.mp4"), result.urls)
+        assertEquals(listOf("/pgc/player/web/playurl", "/pgc/player/web/v2/playurl"), requests.map { it.url.encodedPath })
+        for (request in requests) {
+            assertEquals("12", request.url.queryParameter("ep_id"))
+            assertEquals("102", request.url.queryParameter("cid"))
+            assertEquals("2", request.url.queryParameter("avid"))
+            assertEquals("80", request.url.queryParameter("qn"))
+            assertEquals("144", request.url.queryParameter("fnval"))
+            assertTrue(request.header("Cookie").orEmpty().contains("SESSDATA=test"))
+            assertNull(request.url.queryParameter("try_look"))
+        }
+    }
+
+    @Test fun drmFallbackFailureDoesNotRetryAgain() = runBlocking {
+        val requests = mutableListOf<Request>()
+        val gateway = BilibiliPlaybackGateway(client { request ->
+            requests += request
+            if (request.url.encodedPath.endsWith("/v2/playurl")) {
+                """{"code":-403,"message":"v2 denied"}"""
+            } else {
+                """{"code":0,"result":{"arc":{"is_drm":true},"video_info":null}}"""
+            }
+        })
+        val video = CoreVideo(2, "BV2", "第二集", "", "番剧", cid = 102, episodeId = 12, seasonId = 42)
+        try {
+            gateway.resolveStream(video, 80, false)
+            fail("Expected v2 failure")
+        } catch (expected: IllegalStateException) {
+            assertEquals("v2 denied", expected.message)
+        }
+        assertEquals(2, requests.size)
+    }
+
+    @Test fun nonDrmMissingVideoInfoDoesNotFallback() = runBlocking {
+        var requests = 0
+        val gateway = BilibiliPlaybackGateway(client {
+            requests++
+            """{"code":0,"result":{"arc":{"is_drm":false},"video_info":null}}"""
+        })
+        val video = CoreVideo(2, "BV2", "第二集", "", "番剧", cid = 102, episodeId = 12, seasonId = 42)
+        try {
+            gateway.resolveStream(video, 80, false)
+            fail("Expected missing stream failure")
+        } catch (_: IllegalStateException) {
+            // Expected: non-DRM responses are not retried through another endpoint.
+        }
+        assertEquals(1, requests)
+    }
+
+    @Test fun permissionAndHttpFailuresDoNotTriggerDrmFallback() = runBlocking {
+        val video = CoreVideo(2, "BV2", "第二集", "", "番剧", cid = 102, episodeId = 12, seasonId = 42)
+        var businessRequests = 0
+        val businessGateway = BilibiliPlaybackGateway(client {
+            businessRequests++
+            """{"code":-403,"message":"需要登录"}"""
+        })
+        try {
+            businessGateway.resolveStream(video, 80, false)
+            fail("Expected permission failure")
+        } catch (expected: IllegalStateException) {
+            assertEquals("需要登录", expected.message)
+        }
+        assertEquals(1, businessRequests)
+
+        var httpRequests = 0
+        val httpClient = OkHttpClient.Builder().addInterceptor { chain ->
+            httpRequests++
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(404).message("Not Found").body("{}".toResponseBody()).build()
+        }.build()
+        try {
+            BilibiliPlaybackGateway(httpClient).resolveStream(video, 80, false)
+            fail("Expected HTTP failure")
+        } catch (_: BilibiliHttpException) {
+            // Expected: HTTP failures are surfaced directly and never trigger DRM fallback.
+        }
+        assertEquals(1, httpRequests)
+    }
+
     @Test fun followAndHistorySendCorrectEpisodeContextWithoutRealAccountWrites() = runBlocking {
         val requests = mutableListOf<Request>()
         val client = client { requests += it; """{"code":0}""" }
