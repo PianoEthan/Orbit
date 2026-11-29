@@ -42,12 +42,18 @@ internal class VisionIjkPlayerAdapter : AndroidVisionPlayerAdapter {
     private var buffering = false
     private var released = false
     private var generation = 0
+    private val timelineCache = VisionTimelineCache<CorePlayback> { source, size ->
+        List(size) { source.segmentDurationsMs.getOrNull(it) ?: -1L }
+    }
     private val handler = Handler(Looper.getMainLooper())
     override var currentMediaItemIndex = 0
         private set
     override val mediaItemCount: Int get() = playback?.urls?.size ?: 0
-    override val segmentDurationsMs: List<Long> get() = playback?.segmentDurationsMs.orEmpty()
+    override val segmentDurationsMs: List<Long>
+        get() = playback?.let { timelineCache.durations(it, mediaItemCount) }.orEmpty()
     override val currentPosition: Long get() = if (prepared) player?.currentPosition?.coerceAtLeast(0) ?: pendingPosition else pendingPosition
+    override val elapsedPositionMs: Long
+        get() = playback?.let { timelineCache.elapsed(it, mediaItemCount, currentMediaItemIndex, currentPosition) } ?: currentPosition
     override val duration: Long get() = if (prepared) player?.duration?.coerceAtLeast(0) ?: 0L else 0L
     override val isPlaying: Boolean get() = prepared && wantsPlayback && !buffering && player?.isPlaying == true
 
@@ -70,6 +76,8 @@ internal class VisionIjkPlayerAdapter : AndroidVisionPlayerAdapter {
         check(playback.audioUrl == null) { "ijkPlayer 需要音视频合一播放流，请切换 ExoPlayer 播放 DASH" }
         require(playback.urls.isNotEmpty())
         this.playback = playback
+        timelineCache.invalidate()
+        timelineCache.durations(playback, playback.urls.size)
         currentMediaItemIndex = segment.coerceIn(playback.urls.indices)
         pendingPosition = positionMs.coerceAtLeast(0)
         candidateIndex = 0
@@ -215,12 +223,23 @@ internal class VisionMedia3PlayerAdapter(context: Context) : AndroidVisionPlayer
     private val player = ExoPlayer.Builder(context).setMediaSourceFactory(DefaultMediaSourceFactory(source)).build()
     private var listener: VisionPlayerListener? = null
     private var playback: CorePlayback? = null
+    private val timelineWindow = Timeline.Window()
+    private val timelineCache = VisionTimelineCache<Timeline> { timeline, size ->
+        List(size) { index ->
+            val duration = if (index < timeline.windowCount) timeline.getWindow(index, timelineWindow).durationMs else -1L
+            if (duration > 0) duration else playback?.segmentDurationsMs?.getOrNull(index) ?: -1L
+        }
+    }
 
     init {
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { listener?.onIsPlayingChanged(isPlaying) }
             override fun onPlaybackStateChanged(state: Int) {
                 listener?.onPlaybackStateChanged(state == Player.STATE_BUFFERING, state == Player.STATE_ENDED)
+            }
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                timelineCache.invalidate()
+                listener?.onDurationChanged()
             }
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
@@ -234,6 +253,7 @@ internal class VisionMedia3PlayerAdapter(context: Context) : AndroidVisionPlayer
     override fun setListener(listener: VisionPlayerListener?) { this.listener = listener }
     override fun prepare(playback: CorePlayback, segment: Int, positionMs: Long) {
         this.playback = playback
+        timelineCache.invalidate()
         player.setMediaSources(buildVisionMediaSources(playback, source))
         player.seekTo(segment.coerceIn(playback.urls.indices), positionMs)
         player.prepare()
@@ -244,13 +264,12 @@ internal class VisionMedia3PlayerAdapter(context: Context) : AndroidVisionPlayer
     override fun setPlaybackSpeed(speed: Float) { player.setPlaybackSpeed(supportedPlaybackSpeed(speed)) }
     override fun release() { listener = null; player.release() }
     override val currentPosition: Long get() = player.currentPosition.coerceAtLeast(0)
+    override val elapsedPositionMs: Long
+        get() = timelineCache.elapsed(player.currentTimeline, mediaItemCount, currentMediaItemIndex, currentPosition)
     override val duration: Long get() = player.duration.coerceAtLeast(0)
     override val currentMediaItemIndex: Int get() = player.currentMediaItemIndex.coerceAtLeast(0)
     override val mediaItemCount: Int get() = player.mediaItemCount
-    override val segmentDurationsMs: List<Long> get() = (0 until mediaItemCount).map { index ->
-        val timeline = player.currentTimeline
-        val duration = if (index < timeline.windowCount) timeline.getWindow(index, Timeline.Window()).durationMs else -1L
-        if (duration > 0) duration else playback?.segmentDurationsMs?.getOrNull(index) ?: -1L
-    }
+    override val segmentDurationsMs: List<Long>
+        get() = timelineCache.durations(player.currentTimeline, mediaItemCount)
     override val isPlaying: Boolean get() = player.isPlaying
 }

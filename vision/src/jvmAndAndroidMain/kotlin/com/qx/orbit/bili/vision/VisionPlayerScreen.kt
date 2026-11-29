@@ -70,6 +70,7 @@ internal fun VisionPlayerScreen(
     subtitleModel: VisionSubtitleViewModel = viewModel { VisionSubtitleViewModel() },
 ) {
     val subtitles by subtitleModel.state.collectAsState()
+    val hasSubtitles = subtitles.cues.isNotEmpty()
     var choosingSubtitle by remember { mutableStateOf(false) }
     var videoZoomed by rememberSaveable(video.bvid, video.cid) { mutableStateOf(false) }
     var elapsedMs by remember { mutableLongStateOf(0L) }
@@ -116,7 +117,10 @@ internal fun VisionPlayerScreen(
     val backFocus = remember { FocusRequester() }
     val engine = platformVisionEngine(VisionPreferences.playerEngine)
     val player = remember(video.bvid, engine, playerFactory) { playerFactory(engine) }
-    val danmakuHost = remember(video.bvid, danmakuGateway) { VisionDanmakuHost(danmakuGateway) }
+    val danmakuTempFileFactory = visionDanmakuTempFileFactory()
+    val danmakuHost = remember(video.bvid, danmakuGateway, danmakuTempFileFactory) {
+        VisionDanmakuHost(danmakuGateway, danmakuTempFileFactory)
+    }
     val scope = rememberCoroutineScope()
     LaunchedEffect(playback?.video?.cid) { playback?.video?.cid?.let { danmakuHost.load(it, scope) } }
     LaunchedEffect(playback?.video?.cid, VisionUserSession.cookie) {
@@ -134,6 +138,16 @@ internal fun VisionPlayerScreen(
         player.setPlaybackSpeed(supportedPlaybackSpeed(playbackSpeed))
     }
     val canControl = playback != null && error == null && !loading
+    fun refreshPlaybackState(updateResume: Boolean = false) {
+        positionMs = player.currentPosition.coerceAtLeast(0)
+        durationMs = player.duration.coerceAtLeast(0)
+        elapsedMs = player.elapsedPositionMs
+        if (updateResume && player.mediaItemCount > 0) {
+            resumePosition = positionMs
+            resumeSegment = player.currentMediaItemIndex.coerceAtLeast(0)
+        }
+    }
+    val latestRefreshPlaybackState by rememberUpdatedState(::refreshPlaybackState)
     LaunchedEffect(player, wantsPlayback, foreground, canControl) {
         if (playbackShouldRun(wantsPlayback, foreground, canControl)) player.play() else player.pause()
     }
@@ -159,8 +173,8 @@ internal fun VisionPlayerScreen(
     }
     fun seekTo(positionMs: Long) {
         player.seekTo(positionMs)
-        val elapsed = player.segmentDurationsMs.take(player.currentMediaItemIndex).sumOf { it.coerceAtLeast(0) } + positionMs
-        danmakuHost.synchronize(elapsed, player.isPlaying && foreground, supportedPlaybackSpeed(playbackSpeed))
+        refreshPlaybackState(updateResume = true)
+        danmakuHost.synchronize(elapsedMs, player.isPlaying && foreground, supportedPlaybackSpeed(playbackSpeed))
     }
     fun seekBy(deltaMs: Long) {
         markInteraction()
@@ -181,6 +195,7 @@ internal fun VisionPlayerScreen(
             val resolved = resolveVisionPlayback(gateway, targetVideo, requestedQuality, engine == VisionPlayerEngine.IJK)
             val seek = if (previous == null && snapshot.first == 0) playbackSegmentPosition(snapshot.second, resolved.segmentDurationsMs) else snapshot
             player.prepare(resolved, seek.first, seek.second)
+            refreshPlaybackState(updateResume = true)
             playback = resolved
             activeCid = resolved.video.cid
             resumePosition = seek.second
@@ -223,14 +238,19 @@ internal fun VisionPlayerScreen(
         val listener = object : VisionPlayerListener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+                latestRefreshPlaybackState(true)
                 latestReportHistory(!playing)
             }
             override fun onPlaybackStateChanged(buffering: Boolean, isEnded: Boolean) {
                 isBuffering = buffering
+                latestRefreshPlaybackState(true)
                 if (isEnded) onPlaybackEnded()
             }
             override fun onVideoSizeChanged(aspectRatio: Float) {
                 videoAspectRatio = aspectRatio
+            }
+            override fun onDurationChanged() {
+                latestRefreshPlaybackState(false)
             }
             override fun onError(message: String) {
                 error = message
@@ -244,12 +264,12 @@ internal fun VisionPlayerScreen(
                 Lifecycle.Event.ON_PAUSE -> {
                     latestReportHistory(true)
                     foreground = false
-                    resumePosition = player.currentPosition.coerceAtLeast(0)
-                    resumeSegment = player.currentMediaItemIndex.coerceAtLeast(0)
+                    latestRefreshPlaybackState(true)
                     player.pause()
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     foreground = true
+                    latestRefreshPlaybackState(true)
                     if (playbackShouldRun(wantsPlayback, true, latestCanControl)) player.play() else player.pause()
                 }
                 else -> Unit
@@ -265,19 +285,42 @@ internal fun VisionPlayerScreen(
             player.release()
         }
     }
-    LaunchedEffect(player, danmakuHost, playbackSpeed, foreground) {
+    val polling = visionPollingIntervals(
+        foreground = foreground,
+        playing = isPlaying,
+        controlsVisible = controlsVisible,
+        hasSubtitles = hasSubtitles
+    )
+    LaunchedEffect(player, polling.uiMs) {
+        val interval = polling.uiMs ?: return@LaunchedEffect
         while (true) {
             positionMs = player.currentPosition.coerceAtLeast(0)
-            durationMs = player.duration.coerceAtLeast(0)
+            delay(interval)
+        }
+    }
+    LaunchedEffect(player, polling.subtitleMs) {
+        val interval = polling.subtitleMs ?: return@LaunchedEffect
+        while (true) {
+            elapsedMs = player.elapsedPositionMs
+            delay(interval)
+        }
+    }
+    LaunchedEffect(player, danmakuHost, playbackSpeed, polling.danmakuMs) {
+        val interval = polling.danmakuMs ?: return@LaunchedEffect
+        while (true) {
+            danmakuHost.synchronize(player.elapsedPositionMs, true, supportedPlaybackSpeed(playbackSpeed))
+            delay(interval)
+        }
+    }
+    LaunchedEffect(player, activeCid, polling.historyMs) {
+        val interval = polling.historyMs ?: return@LaunchedEffect
+        while (true) {
+            delay(interval)
             if (player.mediaItemCount > 0) {
-                resumePosition = positionMs
-                resumeSegment = player.currentMediaItemIndex
+                resumePosition = player.currentPosition.coerceAtLeast(0)
+                resumeSegment = player.currentMediaItemIndex.coerceAtLeast(0)
             }
-            val elapsed = player.segmentDurationsMs.take(player.currentMediaItemIndex).sumOf { it.coerceAtLeast(0) } + positionMs
-            elapsedMs = elapsed
-            danmakuHost.synchronize(elapsed, player.isPlaying && foreground, supportedPlaybackSpeed(playbackSpeed))
-            if (player.isPlaying) latestReportHistory(false)
-            delay(100)
+            latestReportHistory(false)
         }
     }
     val controlsTimeout = VisionPreferences.controlsTimeoutMs
@@ -486,7 +529,7 @@ internal fun VisionPlayerScreen(
                         }
                         if (VisionUserSession.isLoggedIn) FilledTonalButton(onClick = {
                             markInteraction()
-                            danmakuProgress = elapsedMs
+                            danmakuProgress = player.elapsedPositionMs
                             sendingDanmaku = true
                         }, modifier = Modifier.heightIn(min = 56.dp)) {
                             Text("发送弹幕")

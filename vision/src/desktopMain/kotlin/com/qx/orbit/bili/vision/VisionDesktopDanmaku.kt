@@ -24,11 +24,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import javax.xml.XMLConstants
 import javax.xml.stream.XMLInputFactory
 import javax.xml.stream.XMLStreamConstants
 
-internal actual class VisionDanmakuHost actual constructor(private val gateway: DanmakuGateway) {
+internal actual class VisionDanmakuHost actual constructor(
+    private val gateway: DanmakuGateway,
+    tempFileFactory: () -> File,
+) {
     private var loadJob: Job? = null
     private var cid = 0L
     private var anchor by mutableStateOf(DanmakuAnchor(0, visionElapsedTimeMs(), false, 1f))
@@ -154,4 +158,9 @@ internal actual fun VisionDanmakuLayer(host: VisionDanmakuHost, modifier: Modifi
             drawText(text, topLeft = Offset(x, y))
         }
     }
+}
+
+@Composable
+internal actual fun visionDanmakuTempFileFactory(): () -> File = remember {
+    { File.createTempFile("orbit-dm-", ".part") }
 }

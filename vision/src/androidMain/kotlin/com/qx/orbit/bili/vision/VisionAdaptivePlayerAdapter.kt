@@ -41,6 +41,7 @@ internal class VisionAdaptivePlayerAdapter(private val context: Context) : Andro
     override fun setPlaybackSpeed(speed: Float) { this.speed = speed; delegate?.setPlaybackSpeed(speed) }
     override fun release() { delegate?.release(); delegate = null; surface = null; listener = null }
     override val currentPosition: Long get() = delegate?.currentPosition ?: 0L
+    override val elapsedPositionMs: Long get() = delegate?.elapsedPositionMs ?: currentPosition
     override val duration: Long get() = delegate?.duration ?: 0L
     override val currentMediaItemIndex: Int get() = delegate?.currentMediaItemIndex ?: 0
     override val mediaItemCount: Int get() = delegate?.mediaItemCount ?: 0

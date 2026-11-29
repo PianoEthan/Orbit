@@ -106,6 +106,7 @@ kotlin {
                 implementation("androidx.test:rules:1.7.0")
                 implementation("androidx.test.espresso:espresso-core:3.7.0")
                 implementation(libs.junit)
+                implementation(libs.okhttp)
             }
         }
     }

@@ -52,6 +52,61 @@ class VisionPlaybackPolicyTest {
     }
 
     @Test
+    fun activePlaybackSplitsUiSubtitleDanmakuAndHistoryPolling() {
+        val intervals = visionPollingIntervals(
+            foreground = true,
+            playing = true,
+            controlsVisible = true,
+            hasSubtitles = true
+        )
+        assertEquals(250L, intervals.uiMs)
+        assertEquals(200L, intervals.subtitleMs)
+        assertEquals(100L, intervals.danmakuMs)
+        assertEquals(15_000L, intervals.historyMs)
+    }
+
+    @Test
+    fun pausedOrBackgroundPlaybackStopsEveryPeriodicPoll() {
+        listOf(
+            visionPollingIntervals(true, false, true, true),
+            visionPollingIntervals(false, true, true, true)
+        ).forEach { intervals ->
+            assertEquals(null, intervals.uiMs)
+            assertEquals(null, intervals.subtitleMs)
+            assertEquals(null, intervals.danmakuMs)
+            assertEquals(null, intervals.historyMs)
+        }
+    }
+
+    @Test
+    fun hiddenControlsWithoutSubtitlesStopUiButKeepDanmakuAndHistory() {
+        val intervals = visionPollingIntervals(
+            foreground = true,
+            playing = true,
+            controlsVisible = false,
+            hasSubtitles = false
+        )
+        assertEquals(null, intervals.uiMs)
+        assertEquals(null, intervals.subtitleMs)
+        assertEquals(100L, intervals.danmakuMs)
+        assertEquals(15_000L, intervals.historyMs)
+    }
+
+    @Test
+    fun hiddenControlsWithSubtitlesKeepSubtitleAndUiClocks() {
+        val intervals = visionPollingIntervals(
+            foreground = true,
+            playing = true,
+            controlsVisible = false,
+            hasSubtitles = true
+        )
+        assertEquals(250L, intervals.uiMs)
+        assertEquals(200L, intervals.subtitleMs)
+        assertEquals(100L, intervals.danmakuMs)
+        assertEquals(15_000L, intervals.historyMs)
+    }
+
+    @Test
     fun lifecycleAndSeekRespectPlaybackBounds() {
         assertTrue(playbackShouldRun(true, true, true))
         assertFalse(playbackShouldRun(true, false, true))

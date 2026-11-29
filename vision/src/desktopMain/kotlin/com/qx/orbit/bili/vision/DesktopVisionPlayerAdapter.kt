@@ -41,6 +41,8 @@ internal class DesktopVisionPlayerAdapter : VisionPlayerAdapter, DesktopVisionFr
         private set
 
     override val currentPosition: Long get() = player?.status()?.time()?.takeIf { it >= 0 } ?: pendingPosition
+    override val elapsedPositionMs: Long
+        get() = visionElapsedPositionMs(segmentDurationsMs, currentMediaItemIndex, currentPosition)
     override val duration: Long get() = player?.status()?.length()?.coerceAtLeast(0) ?: 0
     override val currentMediaItemIndex: Int get() = mediaIndex
     override val mediaItemCount: Int get() = playback?.let { if (it.audioUrl != null) 1 else it.urls.size } ?: 0

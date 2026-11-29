@@ -28,6 +28,8 @@ internal class DesktopMpvPlayerAdapter : VisionPlayerAdapter, DesktopVisionFrame
     override var frame by mutableStateOf<Image?>(null)
         private set
     override val currentPosition: Long get() = position
+    override val elapsedPositionMs: Long
+        get() = visionElapsedPositionMs(segmentDurationsMs, currentMediaItemIndex, currentPosition)
     override val duration: Long get() = mediaDuration
     override val currentMediaItemIndex: Int get() = mediaIndex
     override val mediaItemCount: Int get() = playback?.let { if (it.audioUrl == null) it.urls.size else 1 } ?: 0

@@ -9,6 +9,7 @@ internal interface VisionPlayerListener {
     fun onIsPlayingChanged(playing: Boolean)
     fun onPlaybackStateChanged(buffering: Boolean, isEnded: Boolean)
     fun onVideoSizeChanged(aspectRatio: Float)
+    fun onDurationChanged() {}
     fun onError(message: String)
 }
 
@@ -20,6 +21,7 @@ internal interface VisionPlayerAdapter {
     fun setPlaybackSpeed(speed: Float)
     fun release()
     val currentPosition: Long
+    val elapsedPositionMs: Long
     val duration: Long
     val currentMediaItemIndex: Int
     val mediaItemCount: Int

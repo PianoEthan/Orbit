@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import com.qx.orbit.bili.core.api.CorePlayback
 import io.github.ynotbili.dfmnext.ui.widget.DanmakuView
+import java.io.File
 
 internal actual val platformVisionEngines = listOf(VisionPlayerEngine.IJK, VisionPlayerEngine.MEDIA3)
 
@@ -38,6 +39,14 @@ internal actual fun VisionPlayerSurface(player: VisionPlayerAdapter, modifier: M
 @Composable
 internal actual fun VisionDanmakuLayer(host: VisionDanmakuHost, modifier: Modifier) {
     AndroidView(factory = { context -> DanmakuView(context).also(host::bindView) }, modifier = modifier)
+}
+
+@Composable
+internal actual fun visionDanmakuTempFileFactory(): () -> File {
+    val context = LocalContext.current
+    return remember(context.cacheDir) {
+        { File.createTempFile("orbit-dm-", ".part", context.cacheDir) }
+    }
 }
 
 internal actual fun visionPlaybackKey(event: KeyEvent): PlaybackKey =

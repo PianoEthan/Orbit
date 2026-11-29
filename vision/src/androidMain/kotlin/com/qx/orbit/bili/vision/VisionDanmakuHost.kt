@@ -3,6 +3,7 @@ package com.qx.orbit.bili.vision
 import android.os.Handler
 import android.os.Looper
 import com.qx.orbit.bili.core.api.DanmakuGateway
+import com.qx.orbit.bili.core.api.StreamingDanmakuGateway
 import com.qx.orbit.bili.core.api.decompressBilibiliDanmakuStream
 import io.github.ynotbili.dfmnext.controller.DrawHandler
 import io.github.ynotbili.dfmnext.danmaku.model.BaseDanmaku
@@ -17,10 +18,15 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
+import java.io.InterruptedIOException
 import kotlin.math.abs
 
-internal actual class VisionDanmakuHost actual constructor(private val gateway: DanmakuGateway) {
+internal actual class VisionDanmakuHost actual constructor(
+    private val gateway: DanmakuGateway,
+    tempFileFactory: () -> File,
+) {
     private var view: DanmakuView? = null
     private var config: DanmakuContext? = null
     private var parser: BiliDanmukuParser? = null
@@ -36,6 +42,7 @@ internal actual class VisionDanmakuHost actual constructor(private val gateway: 
     private var generation = 0
     private var released = false
     private val handler = Handler(Looper.getMainLooper())
+    private val spool = VisionDanmakuSpool(tempFileFactory)
 
     fun bindView(view: DanmakuView) {
         this.view = view
@@ -54,14 +61,37 @@ internal actual class VisionDanmakuHost actual constructor(private val gateway: 
         prepared = false
         position = 0L
         loadJob = scope.launch {
-            val bytes = gateway.loadXmlDanmaku(cid) ?: return@launch
-            val stream = try {
-                withContext(Dispatchers.Default) { decompressBilibiliDanmakuStream(bytes) }
-            } catch (_: IOException) { return@launch }
-            ensureActive()
-            if (released || generation != token) { stream.close(); return@launch }
-            parser = BiliDanmukuParser().apply { load(AndroidFileSource(stream)) }
-            prepareView()
+            val file = try {
+                val streaming = gateway as? StreamingDanmakuGateway
+                if (streaming != null) {
+                    streaming.withXmlDanmaku(cid) { input -> spool.write(input) }
+                } else {
+                    val bytes = gateway.loadXmlDanmaku(cid) ?: return@launch
+                    val stream = withContext(Dispatchers.Default) { decompressBilibiliDanmakuStream(bytes) }
+                    stream.use { spool.write(it) }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: IOException) {
+                return@launch
+            } ?: return@launch
+            var delivered = false
+            try {
+                ensureActive()
+                if (released || generation != token) return@launch
+                parser = BiliDanmukuParser().apply {
+                    maxDanmakuCount = 200_000
+                    maxTextLength = 4096
+                    cancellationCheck = {
+                        if (released || generation != token) throw InterruptedIOException("Danmaku parse cancelled")
+                    }
+                    load(AndroidFileSource(file, deleteOnRelease = true))
+                }
+                delivered = true
+                prepareView()
+            } finally {
+                if (!delivered) file.delete()
+            }
         }
     }
 
