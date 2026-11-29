@@ -9,10 +9,22 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 
 class BilibiliDanmakuGatewayTest {
+    @Before
+    fun setUp() {
+        BilibiliDeviceFingerprint.clear()
+    }
+
+    @After
+    fun tearDown() {
+        BilibiliDeviceFingerprint.clear()
+    }
+
     private val xml = "<i><d p=\"1,1,25,16777215\">弹幕测试</d></i>".toByteArray()
 
     @Test fun supportsPlainRawDeflateZlibAndGzip() {
@@ -36,7 +48,7 @@ class BilibiliDanmakuGatewayTest {
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body(xml.toResponseBody()).build()
         }.build()
-        assertArrayEquals(xml, BilibiliDanmakuGateway(client) { "SESSDATA=test" }.loadXmlDanmaku(102))
+        assertArrayEquals(xml, BilibiliDanmakuGateway(client, cookieProvider = { "SESSDATA=test" }).loadXmlDanmaku(102))
     }
 
     @Test fun invalidCidAndHttpFailureDoNotInterruptPlayback() = runBlocking {
@@ -50,5 +62,39 @@ class BilibiliDanmakuGatewayTest {
         assertNull(gateway.loadXmlDanmaku(0))
         assertEquals(0, calls)
         assertNull(gateway.loadXmlDanmaku(101))
+    }
+
+    @Test fun guestRequestAttachesFingerprintWithoutInventingLoginCredentials() = runBlocking {
+        BilibiliDeviceFingerprint.cache(mapOf("buvid3" to "guest-b3", "buvid4" to "guest-b4"))
+        var requestCookie: String? = null
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            requestCookie = chain.request().header("Cookie")
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(xml.toResponseBody()).build()
+        }.build()
+        assertArrayEquals(xml, BilibiliDanmakuGateway(client).loadXmlDanmaku(102))
+        assertEquals("buvid3=guest-b3; buvid4=guest-b4", requestCookie)
+        assertFalse(requestCookie.orEmpty().contains("SESSDATA"))
+    }
+
+    @Test fun streamingRequestDecodesInsideOwnedScope() = runBlocking {
+        val compressed = ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(xml) } }.toByteArray()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(compressed.toResponseBody()).build()
+        }.build()
+        val gateway = BilibiliDanmakuGateway(client)
+        val decoded = gateway.withXmlDanmaku(102) { it.readBytes() }
+        assertArrayEquals(xml, decoded)
+    }
+
+    @Test fun streamingRequestRejectsCompressedAndDecompressedBombs() = runBlocking {
+        val compressed = ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(xml) } }.toByteArray()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(compressed.toResponseBody()).build()
+        }.build()
+        assertNull(BilibiliDanmakuGateway(client, maxCompressedBytes = 4).withXmlDanmaku(102) { it.readBytes() })
+        assertNull(BilibiliDanmakuGateway(client, maxDecompressedBytes = 4).withXmlDanmaku(102) { it.readBytes() })
     }
 }
