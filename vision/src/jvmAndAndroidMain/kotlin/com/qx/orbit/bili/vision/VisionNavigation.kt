@@ -201,7 +201,8 @@ internal fun VisionNavigation() {
                 val root = requireNotNull(entry.arguments).read { getLong("root") }
                 val revision by entry.savedStateHandle.getStateFlow("replyRevision", 0).collectAsState()
                 VisionReplyThreadScreen(aid, root, onBack = { controller.popBackStack() },
-                    onComposeReply = { parent -> controller.navigate("composeReply/$aid/$root/$parent") { launchSingleTop = true } }, replyRevision = revision)
+                    onComposeReply = { parent -> controller.navigate("composeReply/$aid/$root/$parent") { launchSingleTop = true } }, replyRevision = revision,
+                    onImages = openImages)
             }
             composable("composeReply/{aid}/{root}/{parent}", arguments = listOf(
                 navArgument("aid") { type = NavType.LongType }, navArgument("root") { type = NavType.LongType }, navArgument("parent") { type = NavType.LongType },
@@ -258,6 +259,7 @@ internal fun VisionNavigation() {
                         }, viewModel = viewModel { VisionDetailViewModel() }, onLogin = { controller.navigate("login") { launchSingleTop = true } },
                             onReplyThread = { aid, root -> controller.navigate("replies/$aid/$root") { launchSingleTop = true } },
                             onComposeReply = { aid, root, parent -> controller.navigate("composeReply/$aid/$root/$parent") { launchSingleTop = true } }, replyRevision = revision, onCover = { openImages(listOf(it), 0) },
+                            onImages = openImages,
                             onCreator = { controller.navigate("creator/$it") { launchSingleTop = true } },
                             onVideo = { controller.navigate(videoRoute("detail", it)) { launchSingleTop = true } })
                     } else VisionPlayerScreen(video, onBack = { controller.popBackStack() }, historyModel = historyModel)

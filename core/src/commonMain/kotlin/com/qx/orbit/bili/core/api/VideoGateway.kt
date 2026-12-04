@@ -15,6 +15,7 @@ data class CoreVideoReply(
     val likeCount: Long,
     val replyCount: Int = 0,
     val pinned: Boolean = false,
+    val pictures: List<String> = emptyList(),
 )
 
 data class CoreReplyThreadPage(val root: CoreVideoReply?, val replies: List<CoreVideoReply>, val hasMore: Boolean)

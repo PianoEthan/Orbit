@@ -34,4 +34,34 @@ class VisionDetailCommentsTest {
         list.performScrollToNode(hasText("查看 2 条回复"))
         compose.onNodeWithText("查看 2 条回复").assertIsDisplayed()
     }
+
+    @Test fun commentPicturesRenderAsThumbnails() {
+        val video = CoreVideo(43, "BV-pictures", "评论图片测试", "", "作者", cid = 102)
+        val gateway = object : VideoGateway {
+            override suspend fun loadDetails(video: CoreVideo) = CoreVideoDetails(video, "简介", 60, 1, 2, 3)
+            override suspend fun loadReplyPage(aid: Long, offset: String, cookie: String) = CoreReplyPage(
+                listOf(
+                    CoreVideoReply(
+                        100, "图文用户", "", "四张图的评论", 1,
+                        pictures = listOf(
+                            "https://i0.hdslb.com/a.jpg",
+                            "https://i0.hdslb.com/b.jpg",
+                            "https://i0.hdslb.com/c.jpg",
+                            "https://i0.hdslb.com/d.jpg",
+                        ),
+                    )
+                ), null, 1)
+        }
+        compose.setContent {
+            val model = remember { VisionDetailViewModel(gateway) }
+            VisionTheme { VisionDetailScreen(video, {}, {}, viewModel = model) }
+        }
+        val list = compose.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasText("评论"))
+        compose.onNodeWithText("评论").performClick()
+        list.performScrollToNode(hasText("图文用户"))
+        compose.onNodeWithContentDescription("评论图片 1").assertExists()
+        compose.onNodeWithContentDescription("评论图片 3").assertExists()
+        compose.onNodeWithText("+1").assertExists()
+    }
 }

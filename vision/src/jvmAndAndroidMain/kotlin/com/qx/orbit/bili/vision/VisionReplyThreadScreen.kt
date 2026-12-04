@@ -22,7 +22,8 @@ import com.qx.orbit.bili.core.api.CoreVideoReply
 
 @Composable
 internal fun VisionReplyThreadScreen(aid: Long, root: Long, onBack: () -> Unit,
-    viewModel: VisionReplyThreadViewModel = viewModel { VisionReplyThreadViewModel() }, onComposeReply: (Long) -> Unit = {}, replyRevision: Int = 0) {
+    viewModel: VisionReplyThreadViewModel = viewModel { VisionReplyThreadViewModel() }, onComposeReply: (Long) -> Unit = {}, replyRevision: Int = 0,
+    onImages: (List<String>, Int) -> Unit = { _, _ -> }) {
     val state by viewModel.state.collectAsState()
     val cookie = VisionUserSession.cookie
     val backFocus = remember { FocusRequester() }
@@ -47,12 +48,12 @@ internal fun VisionReplyThreadScreen(aid: Long, root: Long, onBack: () -> Unit,
                     item(key = "root") {
                         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             Text("原评论", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                            ReplyThreadItem(parent) { onComposeReply(root) }
+                            ReplyThreadItem(parent, onImages) { onComposeReply(root) }
                         }
                     }
                 }
                 item(key = "section") { Text("评论回复", style = MaterialTheme.typography.titleMedium) }
-                items(state.replies, key = { it.rpid }) { reply -> ReplyThreadItem(reply) { onComposeReply(reply.rpid) } }
+                items(state.replies, key = { it.rpid }) { reply -> ReplyThreadItem(reply, onImages) { onComposeReply(reply.rpid) } }
                 item(key = "status") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         when {
@@ -73,13 +74,14 @@ internal fun VisionReplyThreadScreen(aid: Long, root: Long, onBack: () -> Unit,
 }
 
 @Composable
-private fun ReplyThreadItem(reply: CoreVideoReply, onReply: () -> Unit) {
+private fun ReplyThreadItem(reply: CoreVideoReply, onImages: (List<String>, Int) -> Unit, onReply: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             AsyncImage(reply.avatar, null, Modifier.size(36.dp).clip(CircleShape))
             Text(reply.uname, style = MaterialTheme.typography.titleSmall)
         }
         Text(reply.message, style = MaterialTheme.typography.bodyLarge)
+        VisionCommentPictures(reply.pictures, onOpen = { index -> onImages(reply.pictures, index) })
         Text("${reply.likeCount} 赞", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         TextButton(onClick = onReply, modifier = Modifier.heightIn(min = 48.dp)) { Text("回复") }
         HorizontalDivider()

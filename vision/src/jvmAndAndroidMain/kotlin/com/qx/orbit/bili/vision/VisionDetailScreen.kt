@@ -46,6 +46,7 @@ fun VisionDetailScreen(
     onCover: (String) -> Unit = {},
     onCreator: (Long) -> Unit = {},
     onVideo: (CoreVideo) -> Unit = onPlay,
+    onImages: (List<String>, Int) -> Unit = { _, _ -> },
     relatedModel: VisionRelatedViewModel = viewModel { VisionRelatedViewModel() },
 ) {
     val related by relatedModel.state.collectAsState()
@@ -200,6 +201,7 @@ fun VisionDetailScreen(
                                             Text(reply.uname, style = MaterialTheme.typography.titleSmall)
                                         }
                                         Text(reply.message, style = MaterialTheme.typography.bodyLarge)
+                                        VisionCommentPictures(reply.pictures, onOpen = { index -> onImages(reply.pictures, index) })
                                         Text("${reply.likeCount} 赞", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             TextButton(onClick = { current?.video?.id?.let { onComposeReply(it, reply.rpid, reply.rpid) } }, modifier = Modifier.heightIn(min = 48.dp)) { Text("回复") }
