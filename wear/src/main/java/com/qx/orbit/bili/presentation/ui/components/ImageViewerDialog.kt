@@ -9,13 +9,14 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.animateBy
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -55,6 +56,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.layout.ContentScale
@@ -148,6 +150,27 @@ internal fun clampTranslation(
         x = translation.x.coerceIn(-maxOffsetX, maxOffsetX),
         y = translation.y.coerceIn(-maxOffsetY, maxOffsetY)
     )
+}
+
+/**
+ * Translation that keeps the content under [centroid] in place while the scale changes.
+ *
+ * The image layer is scaled around the viewport center, so the point under the fingers
+ * drifts by `(centroid - center) * (1 - newScale / oldScale)`; shifting the translation
+ * by the opposite amount keeps that point anchored.
+ */
+internal fun anchorTranslation(
+    translation: Offset,
+    oldScale: Float,
+    newScale: Float,
+    centroid: Offset,
+    viewportSize: IntSize
+): Offset {
+    if (oldScale <= 0f || viewportSize.width <= 0 || viewportSize.height <= 0) return translation
+    val center = Offset(viewportSize.width / 2f, viewportSize.height / 2f)
+    val focal = centroid - center
+    val ratio = newScale / oldScale
+    return focal - (focal - translation) * ratio
 }
 
 @Composable
@@ -414,6 +437,7 @@ private fun ZoomableImagePage(
 
     var scale by remember(url) { mutableFloatStateOf(1f) }
     var translation by remember(url) { mutableStateOf(Offset.Zero) }
+    var gestureCentroid by remember { mutableStateOf<Offset?>(null) }
 
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(isCurrentPage) {
@@ -426,13 +450,25 @@ private fun ZoomableImagePage(
         onScaleChanged(scale)
     }
 
-    val updateTransform: (Float, Offset) -> Unit = { zoomChange, panChange ->
-        val nextScale = (scale * zoomChange).coerceIn(MIN_IMAGE_SCALE, MAX_IMAGE_SCALE)
+    val updateTransform: (Float, Offset, Offset?) -> Unit = { zoomChange, panChange, centroid ->
+        val previousScale = scale
+        val nextScale = (previousScale * zoomChange).coerceIn(MIN_IMAGE_SCALE, MAX_IMAGE_SCALE)
+        val anchored = if (nextScale != previousScale) {
+            anchorTranslation(
+                translation = translation,
+                oldScale = previousScale,
+                newScale = nextScale,
+                centroid = centroid ?: Offset(viewportSize.width / 2f, viewportSize.height / 2f),
+                viewportSize = viewportSize,
+            )
+        } else {
+            translation
+        }
         scale = nextScale
-        translation = if (scale > 1f) {
+        translation = if (nextScale > 1f) {
             clampTranslation(
-                translation = translation + panChange,
-                scale = scale,
+                translation = anchored + panChange,
+                scale = nextScale,
                 viewportWidth = viewportSize.width.toFloat(),
                 viewportHeight = viewportSize.height.toFloat()
             )
@@ -442,7 +478,7 @@ private fun ZoomableImagePage(
     }
 
     val transformableState = rememberTransformableState { _, zoomChange, panChange, _ ->
-        updateTransform(zoomChange, panChange)
+        updateTransform(zoomChange, panChange, gestureCentroid)
     }
 
     val painter = rememberAsyncImagePainter(
@@ -497,8 +533,23 @@ private fun ZoomableImagePage(
             .focusable()
             .onRotaryScrollEvent { event ->
                 val zoomChange = exp(event.verticalScrollPixels * ROTARY_IMAGE_ZOOM_SENSITIVITY)
-                updateTransform(zoomChange, Offset.Zero)
+                updateTransform(zoomChange, Offset.Zero, null)
                 true
+            }
+            .pointerInput(Unit) {
+                // Track the finger centroid in the initial pass: the transformable below reports
+                // only zoom/pan deltas, and it must keep the event so the pager still receives
+                // single-finger swipes.
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        gestureCentroid = if (event.changes.count { it.pressed } >= 2) {
+                            event.calculateCentroid(useCurrent = true)
+                        } else {
+                            null
+                        }
+                    }
+                }
             }
             .transformable(
                 state = transformableState,
@@ -515,19 +566,48 @@ private fun ZoomableImagePage(
                             position.y in (centerY - halfHeight)..(centerY + halfHeight)
                         onTap()
                     },
-                    onDoubleTap = {
-                        val currentScale = scale
-                        val targetScale = if (scale > 1.2f) 1f else DOUBLE_TAP_IMAGE_SCALE
+                    onDoubleTap = { position ->
+                        val startScale = scale
+                        val startTranslation = translation
+                        val targetScale = if (startScale > 1.2f) 1f else DOUBLE_TAP_IMAGE_SCALE
                         coroutineScope.launch {
-                            transformableState.animateBy(
-                                zoomFactor = targetScale / currentScale,
-                                panOffset = -translation,
-                                rotationDegrees = 0f,
-                                zoomAnimationSpec = tween(DOUBLE_TAP_ANIMATION_DURATION_MS),
-                                panAnimationSpec = tween(DOUBLE_TAP_ANIMATION_DURATION_MS)
-                            )
+                            animate(0f, 1f, animationSpec = tween(DOUBLE_TAP_ANIMATION_DURATION_MS)) { fraction, _ ->
+                                val animatedScale = startScale + (targetScale - startScale) * fraction
+                                scale = animatedScale
+                                translation = if (animatedScale > 1f) {
+                                    clampTranslation(
+                                        translation = anchorTranslation(
+                                            translation = startTranslation,
+                                            oldScale = startScale,
+                                            newScale = animatedScale,
+                                            centroid = position,
+                                            viewportSize = viewportSize,
+                                        ),
+                                        scale = animatedScale,
+                                        viewportWidth = viewportSize.width.toFloat(),
+                                        viewportHeight = viewportSize.height.toFloat()
+                                    )
+                                } else {
+                                    Offset.Zero
+                                }
+                            }
                             scale = targetScale
-                            translation = Offset.Zero
+                            translation = if (targetScale > 1f) {
+                                clampTranslation(
+                                    translation = anchorTranslation(
+                                        translation = startTranslation,
+                                        oldScale = startScale,
+                                        newScale = targetScale,
+                                        centroid = position,
+                                        viewportSize = viewportSize,
+                                    ),
+                                    scale = targetScale,
+                                    viewportWidth = viewportSize.width.toFloat(),
+                                    viewportHeight = viewportSize.height.toFloat()
+                                )
+                            } else {
+                                Offset.Zero
+                            }
                         }
                     },
                     onLongPress = {

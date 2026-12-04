@@ -78,4 +78,51 @@ class ImageViewerGeometryTest {
         assertEquals(Offset.Zero, clampTranslation(offset, 1.0f, 400f, 400f))
         assertEquals(Offset.Zero, clampTranslation(offset, 0.9f, 400f, 400f))
     }
+
+    @Test
+    fun anchoringAtTheViewportCenterKeepsTranslation() {
+        val translation = Offset(20f, -10f)
+        val anchored = anchorTranslation(translation, 1f, 2f, Offset(200f, 200f), IntSize(400, 400))
+        assertEquals(20f, anchored.x, 0.01f)
+        assertEquals(-10f, anchored.y, 0.01f)
+    }
+
+    @Test
+    fun anchoringOffCenterMovesContentAwayFromTheFinger() {
+        val anchored = anchorTranslation(Offset.Zero, 1f, 2f, Offset(300f, 200f), IntSize(400, 400))
+        assertEquals(-100f, anchored.x, 0.01f)
+        assertEquals(0f, anchored.y, 0.01f)
+    }
+
+    @Test
+    fun anchoringKeepsTheFocalPointStable() {
+        val viewport = IntSize(400, 400)
+        val centroid = Offset(320f, 90f)
+        val translation = Offset(-40f, 25f)
+        val oldScale = 1.5f
+        val newScale = 3f
+        val anchored = anchorTranslation(translation, oldScale, newScale, centroid, viewport)
+
+        // The content point under the fingers must map to the same screen position.
+        fun contentPointAt(t: Offset, s: Float): Offset =
+            (centroid - Offset(viewport.width / 2f, viewport.height / 2f) - t) / s
+        val before = contentPointAt(translation, oldScale)
+        val after = contentPointAt(anchored, newScale)
+        assertEquals(before.x, after.x, 0.01f)
+        assertEquals(before.y, after.y, 0.01f)
+    }
+
+    @Test
+    fun anchoringKeepsTranslationWhenViewportIsUnknown() {
+        val translation = Offset(5f, 5f)
+        val anchored = anchorTranslation(translation, 1f, 2f, Offset(100f, 100f), IntSize(0, 0))
+        assertEquals(translation, anchored)
+    }
+
+    @Test
+    fun anchoredTranslationIsClampedInsideTheViewport() {
+        val anchored = anchorTranslation(Offset.Zero, 1f, 4f, Offset(400f, 200f), IntSize(400, 400))
+        val clamped = clampTranslation(anchored, 4f, 400f, 400f)
+        assertEquals((4f - 1f) * 400f / 2f, clamped.x, 0.01f)
+    }
 }
