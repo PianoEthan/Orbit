@@ -1,7 +1,11 @@
 package com.qx.orbit.bili.presentation.ui.components
 
+import android.Manifest
 import android.content.ContentValues
+import android.content.pm.PackageManager
 import android.graphics.drawable.Animatable
+import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.animation.AnimatedVisibility
@@ -59,6 +63,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.wear.compose.foundation.pager.HorizontalPager
 import androidx.wear.compose.foundation.pager.PagerState
 import androidx.wear.compose.foundation.pager.rememberPagerState
@@ -78,9 +83,15 @@ import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
 import com.qx.orbit.bili.data.remote.HttpClient
 import com.qx.orbit.bili.presentation.theme.LocalScreenRound
+import com.qx.orbit.bili.util.ImageSavePlan
+import com.qx.orbit.bili.util.imageSaveFinalizesPending
+import com.qx.orbit.bili.util.imageSavePlan
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
 import okhttp3.Request
 import kotlin.math.exp
 import kotlin.math.hypot
@@ -238,50 +249,69 @@ fun ImageViewerDialog(
                     if (saveUrl.isBlank()) return@WysActionMenuItem
 
                     coroutineScope.launch {
-                        withContext(Dispatchers.IO) {
-                            try {
-                                val ext = when {
-                                    saveUrl.endsWith(".png", true) -> "png"
-                                    saveUrl.endsWith(".webp", true) -> "webp"
-                                    else -> "jpg"
-                                }
-                                val mime = "image/$ext"
-                                val contentValues = ContentValues().apply {
-                                    put(MediaStore.MediaColumns.DISPLAY_NAME, "Orbit_${System.currentTimeMillis()}.$ext")
-                                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Orbit")
+                        val ext = when {
+                            saveUrl.endsWith(".png", true) -> "png"
+                            saveUrl.endsWith(".webp", true) -> "webp"
+                            else -> "jpg"
+                        }
+                        val plan = imageSavePlan(
+                            displayName = "Orbit_${System.currentTimeMillis()}.$ext",
+                            mimeType = "image/$ext",
+                            sdkInt = Build.VERSION.SDK_INT,
+                            picturesDirectory = Environment.DIRECTORY_PICTURES,
+                        )
+                        if (plan.needsLegacyPermission &&
+                            ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.WRITE_EXTERNAL_STORAGE
+                            ) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            RoundToast.show(context, "请先在设置中授予存储权限")
+                            return@launch
+                        }
+
+                        var insertedUri: Uri? = null
+                        var tempFile: File? = null
+                        var saved = false
+                        try {
+                            withContext(Dispatchers.IO) {
+                                // Download first: a failed or cancelled transfer must not leave an
+                                // empty row in the gallery.
+                                val temp = File.createTempFile("orbit-image-", ".$ext", context.cacheDir)
+                                tempFile = temp
+                                val request = Request.Builder()
+                                    .url(saveUrl)
+                                    .header("Referer", "https://www.bilibili.com/")
+                                    .build()
+                                HttpClient.client.newCall(request).execute().use { response ->
+                                    if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                                    temp.outputStream().use { output ->
+                                        response.body.byteStream().copyTo(output)
+                                    }
                                 }
 
-                                val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
-                                if (uri != null) {
-                                    val request = Request.Builder()
-                                        .url(saveUrl)
-                                        .header("Referer", "https://www.bilibili.com/")
-                                        .build()
-                                    HttpClient.client.newCall(request).execute().use { response ->
-                                        if (response.isSuccessful) {
-                                            val body = response.body
-                                            context.contentResolver.openOutputStream(uri)?.use { output ->
-                                                body.byteStream().copyTo(output)
-                                            }
-                                            withContext(Dispatchers.Main) {
-                                                RoundToast.show(context, "已保存到相册")
-                                            }
-                                        } else {
-                                            withContext(Dispatchers.Main) {
-                                                RoundToast.show(context, "保存失败: HTTP ${response.code}")
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    withContext(Dispatchers.Main) {
-                                        RoundToast.show(context, "保存失败: 无法创建文件")
-                                    }
+                                val uri = context.contentResolver.insert(
+                                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                                    plan.toContentValues()
+                                ) ?: throw IOException("无法创建文件")
+                                insertedUri = uri
+                                context.contentResolver.openOutputStream(uri)?.use { output ->
+                                    temp.inputStream().use { it.copyTo(output) }
+                                } ?: throw IOException("无法写入文件")
+                                if (imageSaveFinalizesPending(Build.VERSION.SDK_INT)) {
+                                    context.contentResolver.update(uri, imageSaveFinalizeValues(), null, null)
                                 }
-                            } catch (e: Exception) {
-                                withContext(Dispatchers.Main) {
-                                    RoundToast.show(context, "保存失败: ${e.message}")
-                                }
+                            }
+                            saved = true
+                            RoundToast.show(context, "已保存到相册")
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            RoundToast.show(context, "保存失败: ${e.message ?: "未知错误"}")
+                        } finally {
+                            tempFile?.delete()
+                            if (!saved) {
+                                insertedUri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
                             }
                         }
                     }
@@ -553,4 +583,15 @@ private fun ZoomableImagePage(
             else -> Unit
         }
     }
+}
+
+private fun ImageSavePlan.toContentValues(): ContentValues = ContentValues().apply {
+    put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+    put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+    relativePath?.let { put(MediaStore.MediaColumns.RELATIVE_PATH, it) }
+    if (pending) put(MediaStore.MediaColumns.IS_PENDING, 1)
+}
+
+private fun imageSaveFinalizeValues(): ContentValues = ContentValues().apply {
+    put(MediaStore.MediaColumns.IS_PENDING, 0)
 }
