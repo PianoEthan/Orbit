@@ -80,11 +80,12 @@ class ImageViewerGeometryTest {
     }
 
     @Test
-    fun anchoringAtTheViewportCenterKeepsTranslation() {
+    fun anchoringAtTheViewportCenterKeepsTheCenteredContent() {
         val translation = Offset(20f, -10f)
         val anchored = anchorTranslation(translation, 1f, 2f, Offset(200f, 200f), IntSize(400, 400))
-        assertEquals(20f, anchored.x, 0.01f)
-        assertEquals(-10f, anchored.y, 0.01f)
+        // The point at the center must stay centered, so the translation grows with the zoom ratio.
+        assertEquals(40f, anchored.x, 0.01f)
+        assertEquals(-20f, anchored.y, 0.01f)
     }
 
     @Test
@@ -123,6 +124,8 @@ class ImageViewerGeometryTest {
     fun anchoredTranslationIsClampedInsideTheViewport() {
         val anchored = anchorTranslation(Offset.Zero, 1f, 4f, Offset(400f, 200f), IntSize(400, 400))
         val clamped = clampTranslation(anchored, 4f, 400f, 400f)
-        assertEquals((4f - 1f) * 400f / 2f, clamped.x, 0.01f)
+        // Anchoring on the right edge pushes the content left until the clamp stops it.
+        assertEquals(-(4f - 1f) * 400f / 2f, clamped.x, 0.01f)
+        assertEquals(0f, clamped.y, 0.01f)
     }
 }
