@@ -81,6 +81,7 @@ import androidx.wear.compose.material3.touchTargetAwareSize
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
+import coil.size.Size
 import com.qx.orbit.bili.data.remote.HttpClient
 import com.qx.orbit.bili.presentation.theme.LocalScreenRound
 import com.qx.orbit.bili.util.ImageSavePlan
@@ -101,6 +102,8 @@ private const val DOUBLE_TAP_ANIMATION_DURATION_MS = 260
 private const val DOUBLE_TAP_IMAGE_SCALE = 2.5f
 private const val MIN_IMAGE_SCALE = 0.8f
 private const val MAX_IMAGE_SCALE = 5.0f
+private const val STANDARD_IMAGE_DECODE_PX = 1024
+private const val ORIGINAL_IMAGE_DECODE_PX = 2048
 
 internal data class FittedImageSize(
     val width: Float,
@@ -197,6 +200,7 @@ fun ImageViewerDialog(
 
                 ZoomableImagePage(
                     url = dialogUrl,
+                    isOriginal = useOriginalQuality,
                     isCurrentPage = pagerState.currentPage == page,
                     onScaleChanged = { scale ->
                         if (pagerState.currentPage == page) {
@@ -393,6 +397,7 @@ private fun ImagePageNumber(pagerState: PagerState) {
 @Composable
 private fun ZoomableImagePage(
     url: String,
+    isOriginal: Boolean,
     isCurrentPage: Boolean,
     onScaleChanged: (Float) -> Unit,
     onTap: () -> Unit,
@@ -443,6 +448,10 @@ private fun ZoomableImagePage(
     val painter = rememberAsyncImagePainter(
         model = ImageRequest.Builder(context)
             .data(url)
+            // Coil defaults to the layout constraints, which downsamples both the 1024w preview
+            // and the original URL to the watch viewport. Request a size that still carries
+            // detail at the maximum zoom instead.
+            .size(Size(if (isOriginal) ORIGINAL_IMAGE_DECODE_PX else STANDARD_IMAGE_DECODE_PX))
             .crossfade(true)
             .setParameter("retry", retryTrigger)
             .build()
