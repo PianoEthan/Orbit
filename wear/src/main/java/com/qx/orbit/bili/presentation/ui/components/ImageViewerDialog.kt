@@ -487,7 +487,13 @@ private fun ZoomableImagePage(
             // Coil defaults to the layout constraints, which downsamples both the 1024w preview
             // and the original URL to the watch viewport. Request a size that still carries
             // detail at the maximum zoom instead.
-            .size(Size(if (isOriginal) ORIGINAL_IMAGE_DECODE_PX else STANDARD_IMAGE_DECODE_PX))
+            .size(
+                if (isOriginal) {
+                    Size(ORIGINAL_IMAGE_DECODE_PX, ORIGINAL_IMAGE_DECODE_PX)
+                } else {
+                    Size(STANDARD_IMAGE_DECODE_PX, STANDARD_IMAGE_DECODE_PX)
+                }
+            )
             .crossfade(true)
             .setParameter("retry", retryTrigger)
             .build()
