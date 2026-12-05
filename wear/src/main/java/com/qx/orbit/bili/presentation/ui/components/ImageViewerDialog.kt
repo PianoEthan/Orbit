@@ -1,17 +1,22 @@
 package com.qx.orbit.bili.presentation.ui.components
 
+import android.Manifest
 import android.content.ContentValues
+import android.content.pm.PackageManager
 import android.graphics.drawable.Animatable
+import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.animateBy
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -51,6 +56,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.layout.ContentScale
@@ -59,6 +65,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.wear.compose.foundation.pager.HorizontalPager
 import androidx.wear.compose.foundation.pager.PagerState
 import androidx.wear.compose.foundation.pager.rememberPagerState
@@ -76,11 +83,18 @@ import androidx.wear.compose.material3.touchTargetAwareSize
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
+import coil.size.Size
 import com.qx.orbit.bili.data.remote.HttpClient
 import com.qx.orbit.bili.presentation.theme.LocalScreenRound
+import com.qx.orbit.bili.util.ImageSavePlan
+import com.qx.orbit.bili.util.imageSaveFinalizesPending
+import com.qx.orbit.bili.util.imageSavePlan
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
 import okhttp3.Request
 import kotlin.math.exp
 import kotlin.math.hypot
@@ -90,6 +104,8 @@ private const val DOUBLE_TAP_ANIMATION_DURATION_MS = 260
 private const val DOUBLE_TAP_IMAGE_SCALE = 2.5f
 private const val MIN_IMAGE_SCALE = 0.8f
 private const val MAX_IMAGE_SCALE = 5.0f
+private const val STANDARD_IMAGE_DECODE_PX = 1024
+private const val ORIGINAL_IMAGE_DECODE_PX = 2048
 
 internal data class FittedImageSize(
     val width: Float,
@@ -134,6 +150,27 @@ internal fun clampTranslation(
         x = translation.x.coerceIn(-maxOffsetX, maxOffsetX),
         y = translation.y.coerceIn(-maxOffsetY, maxOffsetY)
     )
+}
+
+/**
+ * Translation that keeps the content under [centroid] in place while the scale changes.
+ *
+ * The image layer is scaled around the viewport center, so the point under the fingers
+ * drifts by `(centroid - center) * (1 - newScale / oldScale)`; shifting the translation
+ * by the opposite amount keeps that point anchored.
+ */
+internal fun anchorTranslation(
+    translation: Offset,
+    oldScale: Float,
+    newScale: Float,
+    centroid: Offset,
+    viewportSize: IntSize
+): Offset {
+    if (oldScale <= 0f || viewportSize.width <= 0 || viewportSize.height <= 0) return translation
+    val center = Offset(viewportSize.width / 2f, viewportSize.height / 2f)
+    val focal = centroid - center
+    val ratio = newScale / oldScale
+    return focal - (focal - translation) * ratio
 }
 
 @Composable
@@ -186,6 +223,7 @@ fun ImageViewerDialog(
 
                 ZoomableImagePage(
                     url = dialogUrl,
+                    isOriginal = useOriginalQuality,
                     isCurrentPage = pagerState.currentPage == page,
                     onScaleChanged = { scale ->
                         if (pagerState.currentPage == page) {
@@ -238,50 +276,69 @@ fun ImageViewerDialog(
                     if (saveUrl.isBlank()) return@WysActionMenuItem
 
                     coroutineScope.launch {
-                        withContext(Dispatchers.IO) {
-                            try {
-                                val ext = when {
-                                    saveUrl.endsWith(".png", true) -> "png"
-                                    saveUrl.endsWith(".webp", true) -> "webp"
-                                    else -> "jpg"
-                                }
-                                val mime = "image/$ext"
-                                val contentValues = ContentValues().apply {
-                                    put(MediaStore.MediaColumns.DISPLAY_NAME, "Orbit_${System.currentTimeMillis()}.$ext")
-                                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Orbit")
+                        val ext = when {
+                            saveUrl.endsWith(".png", true) -> "png"
+                            saveUrl.endsWith(".webp", true) -> "webp"
+                            else -> "jpg"
+                        }
+                        val plan = imageSavePlan(
+                            displayName = "Orbit_${System.currentTimeMillis()}.$ext",
+                            mimeType = "image/$ext",
+                            sdkInt = Build.VERSION.SDK_INT,
+                            picturesDirectory = Environment.DIRECTORY_PICTURES,
+                        )
+                        if (plan.needsLegacyPermission &&
+                            ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.WRITE_EXTERNAL_STORAGE
+                            ) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            RoundToast.show(context, "请先在设置中授予存储权限")
+                            return@launch
+                        }
+
+                        var insertedUri: Uri? = null
+                        var tempFile: File? = null
+                        var saved = false
+                        try {
+                            withContext(Dispatchers.IO) {
+                                // Download first: a failed or cancelled transfer must not leave an
+                                // empty row in the gallery.
+                                val temp = File.createTempFile("orbit-image-", ".$ext", context.cacheDir)
+                                tempFile = temp
+                                val request = Request.Builder()
+                                    .url(saveUrl)
+                                    .header("Referer", "https://www.bilibili.com/")
+                                    .build()
+                                HttpClient.client.newCall(request).execute().use { response ->
+                                    if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                                    temp.outputStream().use { output ->
+                                        response.body.byteStream().copyTo(output)
+                                    }
                                 }
 
-                                val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
-                                if (uri != null) {
-                                    val request = Request.Builder()
-                                        .url(saveUrl)
-                                        .header("Referer", "https://www.bilibili.com/")
-                                        .build()
-                                    HttpClient.client.newCall(request).execute().use { response ->
-                                        if (response.isSuccessful) {
-                                            val body = response.body
-                                            context.contentResolver.openOutputStream(uri)?.use { output ->
-                                                body.byteStream().copyTo(output)
-                                            }
-                                            withContext(Dispatchers.Main) {
-                                                RoundToast.show(context, "已保存到相册")
-                                            }
-                                        } else {
-                                            withContext(Dispatchers.Main) {
-                                                RoundToast.show(context, "保存失败: HTTP ${response.code}")
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    withContext(Dispatchers.Main) {
-                                        RoundToast.show(context, "保存失败: 无法创建文件")
-                                    }
+                                val uri = context.contentResolver.insert(
+                                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                                    plan.toContentValues()
+                                ) ?: throw IOException("无法创建文件")
+                                insertedUri = uri
+                                context.contentResolver.openOutputStream(uri)?.use { output ->
+                                    temp.inputStream().use { it.copyTo(output) }
+                                } ?: throw IOException("无法写入文件")
+                                if (imageSaveFinalizesPending(Build.VERSION.SDK_INT)) {
+                                    context.contentResolver.update(uri, imageSaveFinalizeValues(), null, null)
                                 }
-                            } catch (e: Exception) {
-                                withContext(Dispatchers.Main) {
-                                    RoundToast.show(context, "保存失败: ${e.message}")
-                                }
+                            }
+                            saved = true
+                            RoundToast.show(context, "已保存到相册")
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            RoundToast.show(context, "保存失败: ${e.message ?: "未知错误"}")
+                        } finally {
+                            tempFile?.delete()
+                            if (!saved) {
+                                insertedUri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
                             }
                         }
                     }
@@ -363,6 +420,7 @@ private fun ImagePageNumber(pagerState: PagerState) {
 @Composable
 private fun ZoomableImagePage(
     url: String,
+    isOriginal: Boolean,
     isCurrentPage: Boolean,
     onScaleChanged: (Float) -> Unit,
     onTap: () -> Unit,
@@ -379,6 +437,7 @@ private fun ZoomableImagePage(
 
     var scale by remember(url) { mutableFloatStateOf(1f) }
     var translation by remember(url) { mutableStateOf(Offset.Zero) }
+    var gestureCentroid by remember { mutableStateOf<Offset?>(null) }
 
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(isCurrentPage) {
@@ -391,13 +450,25 @@ private fun ZoomableImagePage(
         onScaleChanged(scale)
     }
 
-    val updateTransform: (Float, Offset) -> Unit = { zoomChange, panChange ->
-        val nextScale = (scale * zoomChange).coerceIn(MIN_IMAGE_SCALE, MAX_IMAGE_SCALE)
+    val updateTransform: (Float, Offset, Offset?) -> Unit = { zoomChange, panChange, centroid ->
+        val previousScale = scale
+        val nextScale = (previousScale * zoomChange).coerceIn(MIN_IMAGE_SCALE, MAX_IMAGE_SCALE)
+        val anchored = if (nextScale != previousScale) {
+            anchorTranslation(
+                translation = translation,
+                oldScale = previousScale,
+                newScale = nextScale,
+                centroid = centroid ?: Offset(viewportSize.width / 2f, viewportSize.height / 2f),
+                viewportSize = viewportSize,
+            )
+        } else {
+            translation
+        }
         scale = nextScale
-        translation = if (scale > 1f) {
+        translation = if (nextScale > 1f) {
             clampTranslation(
-                translation = translation + panChange,
-                scale = scale,
+                translation = anchored + panChange,
+                scale = nextScale,
                 viewportWidth = viewportSize.width.toFloat(),
                 viewportHeight = viewportSize.height.toFloat()
             )
@@ -407,12 +478,22 @@ private fun ZoomableImagePage(
     }
 
     val transformableState = rememberTransformableState { _, zoomChange, panChange, _ ->
-        updateTransform(zoomChange, panChange)
+        updateTransform(zoomChange, panChange, gestureCentroid)
     }
 
     val painter = rememberAsyncImagePainter(
         model = ImageRequest.Builder(context)
             .data(url)
+            // Coil defaults to the layout constraints, which downsamples both the 1024w preview
+            // and the original URL to the watch viewport. Request a size that still carries
+            // detail at the maximum zoom instead.
+            .size(
+                if (isOriginal) {
+                    Size(ORIGINAL_IMAGE_DECODE_PX, ORIGINAL_IMAGE_DECODE_PX)
+                } else {
+                    Size(STANDARD_IMAGE_DECODE_PX, STANDARD_IMAGE_DECODE_PX)
+                }
+            )
             .crossfade(true)
             .setParameter("retry", retryTrigger)
             .build()
@@ -458,8 +539,23 @@ private fun ZoomableImagePage(
             .focusable()
             .onRotaryScrollEvent { event ->
                 val zoomChange = exp(event.verticalScrollPixels * ROTARY_IMAGE_ZOOM_SENSITIVITY)
-                updateTransform(zoomChange, Offset.Zero)
+                updateTransform(zoomChange, Offset.Zero, null)
                 true
+            }
+            .pointerInput(Unit) {
+                // Track the finger centroid in the initial pass: the transformable below reports
+                // only zoom/pan deltas, and it must keep the event so the pager still receives
+                // single-finger swipes.
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        gestureCentroid = if (event.changes.count { it.pressed } >= 2) {
+                            event.calculateCentroid(useCurrent = true)
+                        } else {
+                            null
+                        }
+                    }
+                }
             }
             .transformable(
                 state = transformableState,
@@ -476,19 +572,48 @@ private fun ZoomableImagePage(
                             position.y in (centerY - halfHeight)..(centerY + halfHeight)
                         onTap()
                     },
-                    onDoubleTap = {
-                        val currentScale = scale
-                        val targetScale = if (scale > 1.2f) 1f else DOUBLE_TAP_IMAGE_SCALE
+                    onDoubleTap = { position ->
+                        val startScale = scale
+                        val startTranslation = translation
+                        val targetScale = if (startScale > 1.2f) 1f else DOUBLE_TAP_IMAGE_SCALE
                         coroutineScope.launch {
-                            transformableState.animateBy(
-                                zoomFactor = targetScale / currentScale,
-                                panOffset = -translation,
-                                rotationDegrees = 0f,
-                                zoomAnimationSpec = tween(DOUBLE_TAP_ANIMATION_DURATION_MS),
-                                panAnimationSpec = tween(DOUBLE_TAP_ANIMATION_DURATION_MS)
-                            )
+                            animate(0f, 1f, animationSpec = tween(DOUBLE_TAP_ANIMATION_DURATION_MS)) { fraction, _ ->
+                                val animatedScale = startScale + (targetScale - startScale) * fraction
+                                scale = animatedScale
+                                translation = if (animatedScale > 1f) {
+                                    clampTranslation(
+                                        translation = anchorTranslation(
+                                            translation = startTranslation,
+                                            oldScale = startScale,
+                                            newScale = animatedScale,
+                                            centroid = position,
+                                            viewportSize = viewportSize,
+                                        ),
+                                        scale = animatedScale,
+                                        viewportWidth = viewportSize.width.toFloat(),
+                                        viewportHeight = viewportSize.height.toFloat()
+                                    )
+                                } else {
+                                    Offset.Zero
+                                }
+                            }
                             scale = targetScale
-                            translation = Offset.Zero
+                            translation = if (targetScale > 1f) {
+                                clampTranslation(
+                                    translation = anchorTranslation(
+                                        translation = startTranslation,
+                                        oldScale = startScale,
+                                        newScale = targetScale,
+                                        centroid = position,
+                                        viewportSize = viewportSize,
+                                    ),
+                                    scale = targetScale,
+                                    viewportWidth = viewportSize.width.toFloat(),
+                                    viewportHeight = viewportSize.height.toFloat()
+                                )
+                            } else {
+                                Offset.Zero
+                            }
                         }
                     },
                     onLongPress = {
@@ -553,4 +678,15 @@ private fun ZoomableImagePage(
             else -> Unit
         }
     }
+}
+
+private fun ImageSavePlan.toContentValues(): ContentValues = ContentValues().apply {
+    put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+    put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+    relativePath?.let { put(MediaStore.MediaColumns.RELATIVE_PATH, it) }
+    if (pending) put(MediaStore.MediaColumns.IS_PENDING, 1)
+}
+
+private fun imageSaveFinalizeValues(): ContentValues = ContentValues().apply {
+    put(MediaStore.MediaColumns.IS_PENDING, 0)
 }

@@ -159,9 +159,17 @@ class BilibiliVideoGateway(
         val id = long("rpid")?.takeIf { it > 0 } ?: return null
         val member = get("member")?.takeIf { it.isJsonObject }?.asJsonObject
         val content = get("content")?.takeIf { it.isJsonObject }?.asJsonObject
+        val pictures = content?.get("pictures")?.takeIf { it.isJsonArray }?.asJsonArray
+            ?.mapNotNull { item ->
+                item.takeIf { it.isJsonObject }?.asJsonObject?.string("img_src")
+                    ?.let { normalizeUrl(it).takeIf { url -> url.isNotBlank() } }
+            }
+            .orEmpty()
+            .distinct()
         return CoreVideoReply(id, member?.string("uname").orEmpty(), normalizeUrl(member?.string("avatar")),
             content?.string("message").orEmpty(), long("like") ?: 0,
-            get("rcount")?.takeUnless { it.isJsonNull }?.asInt ?: 0)
+            get("rcount")?.takeUnless { it.isJsonNull }?.asInt ?: 0,
+            pictures = pictures)
     }
 
     override suspend fun loadRelation(aid: Long, cookie: String): CoreVideoRelation {

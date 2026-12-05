@@ -54,6 +54,9 @@ jobs:
           sudo apt-get install -y xvfb xauth
           timeout 120s xvfb-run -a ./gradlew --no-daemon :vision:run --args=--smoke-test
 
+      - name: Test wear code
+        run: ./gradlew --no-daemon :wear:testLiteDebugUnitTest
+
       - name: Compile lite and full release variants
         run: |
           ./gradlew --no-daemon \
