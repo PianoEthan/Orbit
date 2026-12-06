@@ -1,20 +1,20 @@
-name: Release Android APKs
+name: Release Wear
 
 on:
   push:
     tags:
-      - "v*"
+      - "v[0-9]*"
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-wear-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   release:
-    name: Build and publish signed APKs
+    name: Build and publish signed Wear APKs
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -28,7 +28,7 @@ jobs:
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -83,14 +83,23 @@ jobs:
 
           apks=("${lite_apks[@]}" "${full_apks[@]}")
 
+          version="${GITHUB_REF_NAME#v}"
+          for flavor in lite full; do
+            actual_version="$(jq -r '.elements[0].versionName' "wear/build/outputs/apk/$flavor/release/output-metadata.json")"
+            if [[ "$actual_version" != "$version-$flavor" ]]; then
+              echo "Tag version $version does not match $flavor APK version $actual_version" >&2
+              exit 1
+            fi
+          done
+
+          release_args=(--verify-tag --title "Orbit Wear $version")
+          if [[ "$version" == *-* ]]; then
+            release_args+=(--prerelease --latest=false)
+          fi
           notes_file="docs/releases/${GITHUB_REF_NAME}.md"
           if [[ -f "$notes_file" ]]; then
-            gh release create "$GITHUB_REF_NAME" "${apks[@]}" \
-              --verify-tag \
-              --title "$GITHUB_REF_NAME" \
-              --notes-file "$notes_file"
+            release_args+=(--notes-file "$notes_file")
           else
-            gh release create "$GITHUB_REF_NAME" "${apks[@]}" \
-              --verify-tag \
-              --generate-notes
+            release_args+=(--generate-notes)
           fi
+          gh release create "$GITHUB_REF_NAME" "${apks[@]}" "${release_args[@]}"

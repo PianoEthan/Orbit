@@ -191,6 +191,7 @@ fun AboutScreen(navController: NavController) {
                     OrbitContributorId.RECHOILLES -> R.drawable.contributor_rechoilles
                     OrbitContributorId.GFHDHYTGHD -> R.drawable.contributor_gfhdhytghd
                     OrbitContributorId.STAR_ZER0 -> R.drawable.contributor_star_zer0
+                    OrbitContributorId.TY -> R.drawable.contributor_ty
                 }
                 Button(
                     onClick = { showDonationDialog = true },

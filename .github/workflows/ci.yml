@@ -17,8 +17,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  compile:
-    name: Build Vision and Wear
+  vision:
+    name: Test and build Vision
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -53,6 +53,26 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb xauth
           timeout 120s xvfb-run -a ./gradlew --no-daemon :vision:run --args=--smoke-test
+
+  wear:
+    name: Test and build Wear
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Test wear code
         run: ./gradlew --no-daemon :wear:testLiteDebugUnitTest

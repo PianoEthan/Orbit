@@ -46,6 +46,7 @@ import com.qx.orbit.bili.vision.resources.contributor_iam_rj
 import com.qx.orbit.bili.vision.resources.contributor_qinxian
 import com.qx.orbit.bili.vision.resources.contributor_rechoilles
 import com.qx.orbit.bili.vision.resources.contributor_star_zer0
+import com.qx.orbit.bili.vision.resources.contributor_ty
 import com.qx.orbit.bili.vision.resources.contributor_youshen2
 import com.qx.orbit.bili.vision.resources.vision_launcher_background
 import com.qx.orbit.bili.vision.resources.vision_launcher_foreground
@@ -357,7 +358,7 @@ private fun AboutSettings() {
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Orbit Vision", style = MaterialTheme.typography.headlineSmall)
-                    Text("0.1.0 · Android / Desktop", style = MaterialTheme.typography.bodyMedium)
+                    Text("0.6.0-Alpha · Android / Desktop", style = MaterialTheme.typography.bodyMedium)
                 }
             }
             Text("与 Orbit Wear 共享核心接口，使用标准 Material 3 Expressive。", style = MaterialTheme.typography.bodyMedium)
@@ -374,6 +375,7 @@ private fun AboutSettings() {
                 OrbitContributorId.RECHOILLES -> Res.drawable.contributor_rechoilles
                 OrbitContributorId.GFHDHYTGHD -> Res.drawable.contributor_gfhdhytghd
                 OrbitContributorId.STAR_ZER0 -> Res.drawable.contributor_star_zer0
+                OrbitContributorId.TY -> Res.drawable.contributor_ty
             }
             SegmentedListItem(
                 shapes = ListItemDefaults.segmentedShapes(index, orbitContributors.size),

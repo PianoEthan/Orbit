@@ -8,17 +8,19 @@ enum class OrbitContributorId {
     RECHOILLES,
     GFHDHYTGHD,
     STAR_ZER0,
+    TY,
 }
 
 enum class OrbitContributorRole(val label: String) {
     DEVELOPER("开发者"),
     CONTRIBUTOR("贡献者"),
+    VIP_SPONSOR("捐赠大会员"),
 }
 
 data class OrbitContributor(
     val id: OrbitContributorId,
     val displayName: String,
-    val githubLogin: String,
+    val githubLogin: String?,
     val role: OrbitContributorRole,
 )
 
@@ -30,4 +32,5 @@ val orbitContributors: List<OrbitContributor> = listOf(
     OrbitContributor(OrbitContributorId.RECHOILLES, "RoseReveRiE_", "ReChoilles", OrbitContributorRole.CONTRIBUTOR),
     OrbitContributor(OrbitContributorId.GFHDHYTGHD, "lin", "gfhdhytghd", OrbitContributorRole.CONTRIBUTOR),
     OrbitContributor(OrbitContributorId.STAR_ZER0, "星澪Star_ZER0", "Star-ZER0", OrbitContributorRole.CONTRIBUTOR),
+    OrbitContributor(OrbitContributorId.TY, "ty", null, OrbitContributorRole.VIP_SPONSOR),
 )

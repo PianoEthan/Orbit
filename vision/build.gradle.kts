@@ -182,7 +182,13 @@ compose.desktop {
         nativeDistributions {
             appResourcesRootDir.set(stageVisionMpvRuntime.flatMap { it.resourceRoot })
             packageName = "orbit-vision"
-            packageVersion = "0.1.0"
+            // Native installers require a numeric version; the app displays 0.6.0-Alpha.
+            packageVersion = "0.6.0"
+            macOS {
+                // jpackage requires a positive major version on macOS.
+                packageVersion = "1.6.0"
+                minimumSystemVersion = "15.0"
+            }
             modules("java.logging", "java.prefs", "java.xml", "jdk.crypto.ec", "jdk.unsupported")
             targetFormats(
                 org.jetbrains.compose.desktop.application.dsl.TargetFormat.Deb,

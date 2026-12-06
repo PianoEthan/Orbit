@@ -39,6 +39,21 @@ Android 播放器默认采用 ijkPlayer 进行硬件加速解码，并在高画�
 
 注意：Vision 模块仍在活跃演进中，已支持视频弹幕发送（颜色/模式）、专栏与图文阅读落地页（点赞/投币/收藏）、动态详情与转发、收藏夹新建/重命名/删除/批量移动；离线缓存、后台音频/PiP、互动视频、直播弹幕发送与多账号等特性正在持续对齐，欢迎体验与反馈。
 
+## 版本与发布
+
+当前正式版本名为 `0.6.0-Alpha`。Wear 与 Vision 使用独立发布工作流和 GitHub Release：
+
+| 客户端 | 标签示例 | 安装包 |
+| --- | --- | --- |
+| Wear | `v0.6.0-Alpha` | Lite 通用 APK；Full ARM32、ARM64 和通用 APK |
+| Vision | `vision-v0.6.0-Alpha` | Android APK；Windows x64 MSI、macOS 15+ arm64 DMG、Ubuntu 24.04 x64 或兼容环境 DEB |
+
+两端 Android 安装包分别构建并使用仓库的发布签名配置签名，`versionCode` 均为 `600`。桌面安装包内置 mpv 运行库。受安装器版本格式限制，Windows／Linux 安装包内部版本号使用 `0.6.0`；macOS 安装器要求首位版本号大于零，内部版本号使用 `1.6.0`。应用内和 Release 名称统一为 `0.6.0-Alpha`。推送对应客户端的标签仅触发该端发布，Alpha 版本标记为预发布。
+
+macOS DMG 面向 macOS 15 及以上的 Apple Silicon（arm64）设备。Linux DEB 以 Ubuntu 24.04 x64 为构建基线，其他发行版需具有兼容的软件包环境及不低于构建基线要求的 glibc；该安装包不代表支持所有 Linux 发行版。
+
+发布工作流分别为 `.github/workflows/release-wear.yml` 与 `.github/workflows/release-vision.yml`，更新日志分别位于 `docs/releases/v0.6.0-Alpha.md` 和 `docs/releases/vision-v0.6.0-Alpha.md`。常规 CI 的 Wear 与 Vision 检查也分别运行。
+
 ## 技术栈
 
 - **UI**: Wear 使用 Jetpack Compose 和 Wear Material 3，Vision 使用 Compose Multiplatform 和 Material 3 Expressive

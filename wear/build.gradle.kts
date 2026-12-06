@@ -31,8 +31,8 @@ android {
         applicationId = "com.qx.orbit.bili"
         minSdk = 24
         targetSdk = 36
-        versionCode = 524
-        versionName = "0.5.24-Alpha"
+        versionCode = 600
+        versionName = "0.6.0-Alpha"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resValue("string", "app_verCode", versionCode.toString())
         resValue("string", "app_version", versionName.toString())
