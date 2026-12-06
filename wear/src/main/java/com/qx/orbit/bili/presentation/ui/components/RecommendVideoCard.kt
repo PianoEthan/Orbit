@@ -148,7 +148,7 @@ fun RecommendVideoCard(
                     Spacer(modifier = Modifier.width(4.dp))
                     if (item.view.isNotEmpty()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (item.type != "bangumi") {
+                            if (item.type != "bangumi" && item.type != "cinema") {
                                 Box {
                                     Icon(
                                         imageVector = Icons.Default.PlayArrow,

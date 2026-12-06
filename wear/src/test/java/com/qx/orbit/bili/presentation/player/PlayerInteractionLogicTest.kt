@@ -52,6 +52,21 @@ class PlayerInteractionLogicTest {
     }
 
     @Test
+    fun seekPreviewRetainsAValidSnapshotAndAnchorsDeltaToTheGestureStart() {
+        val session = DistanceSeekSession(7_200_000L, 6_000_000L, 300f)
+        session.drag(10f, 0f)
+        val preview = session.preview
+        assertEquals(6_001_000L, preview.targetMs)
+        assertEquals(1_000L, preview.deltaMs)
+
+        session.drag(-30f, 0f)
+        assertEquals(5_998_000L, session.preview.targetMs)
+        assertEquals(-2_000L, session.preview.deltaMs)
+        assertEquals("01:40:01", formatPlayerTime(preview.targetMs))
+        assertEquals(1L, preview.deltaMs / 1000)
+    }
+
+    @Test
     fun secondTapVerticalDragOwnsZoomEvenWhenPanAndSeekAreAvailable() {
         assertEquals(PlayerDragGesture.Zoom, drag(1f, 20f, second = true))
         assertEquals(PlayerDragGesture.Seek, drag(20f, 1f))

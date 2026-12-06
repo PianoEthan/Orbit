@@ -360,6 +360,7 @@ fun PlayerScreen(
 
     var dragProgress by remember { mutableFloatStateOf(-1f) }
     var seekSession by remember { mutableStateOf<DistanceSeekSession?>(null) }
+    var seekPreview by remember { mutableStateOf(PlayerSeekPreview(0L, 0L)) }
     var playerCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var seekBarCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val density = LocalDensity.current.density
@@ -1301,7 +1302,9 @@ fun PlayerScreen(
                             (120f * density).coerceAtMost(rootWidth * 0.7f)
                         }
                         val position = viewModel.readPosition().coerceIn(0L, totalDuration)
-                        seekSession = DistanceSeekSession(totalDuration, position, barWidth)
+                        seekSession = DistanceSeekSession(totalDuration, position, barWidth).also {
+                            seekPreview = it.preview
+                        }
                         dragProgress = position.toFloat() / totalDuration
                         danmakuPlayer.pause()
                         interactionCounter++
@@ -1327,8 +1330,10 @@ fun PlayerScreen(
                             val distanceY = max(0f, max(barTopY - position.y, position.y - barBottomY))
                             distance = sqrt(distanceX * distanceX + distanceY * distanceY) / density
                         }
-                        seekSession?.drag(dx, distance)?.let { target ->
+                        seekSession?.let { session ->
+                            val target = session.drag(dx, distance)
                             dragProgress = (target.toFloat() / totalDuration).coerceIn(0f, 1f)
+                            seekPreview = session.preview
                         }
                     },
                     onSeekEnd = { commit ->
@@ -1785,9 +1790,9 @@ fun PlayerScreen(
             exit = fadeOut(tween(150)),
             modifier = Modifier.align(Alignment.Center)
         ) {
-            val targetMs = (dragProgress * totalDuration).toLong()
-            val deltaMs = targetMs - currentProgress
-            val deltaSec = deltaMs / 1000
+            // The last valid preview remains visible while this overlay fades out.
+            val targetMs = seekPreview.targetMs
+            val deltaSec = seekPreview.deltaMs / 1000
             val deltaText = if (deltaSec >= 0) "+${deltaSec}s" else "${deltaSec}s"
 
             Box(

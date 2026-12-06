@@ -7,11 +7,14 @@ import com.google.gson.JsonElement
 import com.google.gson.annotations.SerializedName
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.CancellationException
 import com.qx.orbit.bili.util.fixCoverUrl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
+
+data class SearchPage<T>(val result: T, val hasMore: Boolean)
 
 object SearchApi {
 
@@ -79,8 +82,10 @@ object SearchApi {
         @SerializedName("seid") val seid: String? = null,
         @SerializedName("page") val page: Int = 0,
         @SerializedName("pagesize") val pagesize: Int = 0,
-        @SerializedName("numResults") val numResults: Int = 0,
-        @SerializedName("result") val result: JsonElement? = null
+        @SerializedName("numResults") val numResults: Int? = null,
+        @SerializedName("numPages") val numPages: Int? = null,
+        @SerializedName("result") val result: JsonElement? = null,
+        @SerializedName("v_voucher") val voucher: String? = null
     )
 
     internal data class SearchResult(
@@ -128,7 +133,7 @@ object SearchApi {
         flattened
     }
 
-    suspend fun searchType(keyword: String, page: Int, type: String): JsonElement? = withContext(Dispatchers.IO) {
+    suspend fun searchType(keyword: String, page: Int, type: String): SearchPage<JsonElement>? = withContext(Dispatchers.IO) {
         val params = WbiSigner.signParams(mapOf(
             "keyword" to keyword,
             "page" to page.toString(),
@@ -138,9 +143,21 @@ object SearchApi {
             is Result.Success -> result.data
             is Result.Error -> return@withContext null
         }
-        val resp: ApiResponse<SearchTypeData>? = GsonConfig.gson.fromJson(jsonElement, object : TypeToken<ApiResponse<SearchTypeData>>() {}.type)
-        if (resp == null || !resp.isSuccess || resp.data == null) return@withContext null
-        resp.data.result
+        parseSearchTypePage(jsonElement)
+    }
+
+    internal fun parseSearchTypePage(json: JsonElement): SearchPage<JsonElement>? {
+        val resp: ApiResponse<SearchTypeData>? = GsonConfig.gson.fromJson(json, object : TypeToken<ApiResponse<SearchTypeData>>() {}.type)
+        val data = resp?.data
+        if (resp?.isSuccess != true || data == null || !data.voucher.isNullOrEmpty()) return null
+        val hasMore = when {
+            data.numPages != null -> data.page < data.numPages
+            data.numResults != null && data.pagesize > 0 -> data.page.toLong() * data.pagesize < data.numResults
+            else -> true
+        }
+        val result = data.result?.takeUnless { it.isJsonNull }
+            ?: if (!hasMore || data.numResults == 0) com.google.gson.JsonArray() else return null
+        return SearchPage(result, hasMore)
     }
 
     suspend fun getVideosFromSearchResult(input: List<JsonElement>?, first: Boolean = false): List<VideoCard> = withContext(Dispatchers.IO) {
@@ -257,7 +274,11 @@ object SearchApi {
         result
     }
 
-    suspend fun getBangumisFromSearchResult(input: List<JsonElement>?): List<VideoCard> = withContext(Dispatchers.IO) {
+    suspend fun getBangumisFromSearchResult(
+        input: List<JsonElement>?,
+        cinema: Boolean = false,
+        loadInfo: (suspend (Long) -> Bangumi.Info?)? = null
+    ): List<VideoCard> = withContext(Dispatchers.IO) {
         if (input == null) return@withContext emptyList()
         val deferreds = mutableListOf<Deferred<VideoCard?>>()
         for (el in input) {
@@ -265,17 +286,22 @@ object SearchApi {
             val item = try { GsonConfig.gson.fromJson(el, SearchBangumiItem::class.java) } catch (e: Exception) { null } ?: continue
             
             val areaStr = if (item.areas != null && item.areas.isJsonPrimitive) item.areas.asString else ""
-            val idToUse = if (item.season_id > 0) item.season_id else if (item.media_id > 0) item.media_id else item.ep_id
+            val idToUse = if (item.season_id > 0) item.season_id else item.media_id
             if (idToUse <= 0) continue
 
             deferreds.add(async {
+                var resolvedSeasonId = item.season_id
                 var progressStr = "从未看过"
                 try {
-                    val fullInfo = BangumiApi.getInfo(idToUse)
+                    val fullInfo = if (loadInfo != null) loadInfo(idToUse)
+                        else BangumiApi.getInfo(idToUse, seasonIdOnly = item.season_id > 0)
                     if (fullInfo != null) {
+                        if (resolvedSeasonId <= 0) resolvedSeasonId = fullInfo.season_id
                         val progress = fullInfo.user_status?.progress
                         val count = fullInfo.count
-                        if (progress != null && progress.last_ep_index.isNotEmpty()) {
+                        if (cinema) {
+                            progressStr = progress.cinemaProgressText()
+                        } else if (progress != null && progress.last_ep_index.isNotEmpty()) {
                             val lastEp = progress.last_ep_index
                             if (count > 0 && lastEp == count.toString()) {
                                 progressStr = "已看完"
@@ -289,8 +315,13 @@ object SearchApi {
                             }
                         }
                     }
-                } catch (e: Exception) {}
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    progressStr = "进度暂不可用"
+                }
 
+                if (cinema && resolvedSeasonId <= 0) return@async null
                 VideoCard(
                     title = htmlToString(item.title ?: ""),
                     upName = item.index_show ?: areaStr,
@@ -298,8 +329,9 @@ object SearchApi {
                     cover = (item.cover ?: item.pic ?: "").fixCoverUrl(),
                     aid = idToUse,
                     bvid = "",
-                    cid = item.season_id,
-                    type = "bangumi"
+                    cid = resolvedSeasonId,
+                    seasonId = resolvedSeasonId,
+                    type = if (cinema) "cinema" else "bangumi"
                 )
             })
         }

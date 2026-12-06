@@ -30,7 +30,8 @@ data class PlayerData(
     val dashData: DashData? = null,
     val audioUrl: String = "",
     val cover: String = "",
-    val interactionHint: Boolean = false
+    val interactionHint: Boolean = false,
+    val seasonType: Int = 1
 ) {
     companion object {
         const val TYPE_VIDEO = 0

@@ -29,7 +29,10 @@ data class Bangumi(
         val series: Series? = null,
         val seasons: List<Season> = emptyList(),
         val user_status: UserStatus? = null
-    )
+    ) {
+        val isCinema: Boolean get() = type == 2 || type == 3 || type == 5 || type == 7
+        val followLabel: String get() = if (isCinema) "追剧" else "追番"
+    }
 
     data class UserStatus(
         val progress: Progress? = null,
@@ -90,7 +93,10 @@ data class Bangumi(
         @SerializedName("long_title") val title_long: String = "",
         val cover: String = "",
         val badge: String = ""
-    )
+    ) {
+        val isVipExclusive: Boolean
+            get() = badge == "会员" || badge.startsWith("大会员")
+    }
 }
 
 data class Timeline(

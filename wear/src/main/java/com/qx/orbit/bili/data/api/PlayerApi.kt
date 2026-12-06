@@ -281,7 +281,8 @@ object PlayerApi {
         val tryLook = !isLoggedIn && tryLookEnabled
         
         val fnval = if (forceMp4) "1" else "4048"
-        val url = "https://api.bilibili.com/pgc/player/web/playurl?avid=${playerData.aid}&cid=${playerData.cid}&qn=${playerData.qn}&fnval=$fnval&fourk=1&try_look=${if (tryLook) "1" else "0"}"
+        val episodeQuery = if (playerData.epid > 0) "&ep_id=${playerData.epid}" else ""
+        val url = "https://api.bilibili.com/pgc/player/web/playurl?avid=${playerData.aid}&cid=${playerData.cid}&qn=${playerData.qn}&fnval=$fnval&fourk=1&try_look=${if (tryLook) "1" else "0"}$episodeQuery"
         val json = httpGet(url)
         val type = object : TypeToken<ApiResponse<PlayUrlData>>() {}.type
         val resp: ApiResponse<PlayUrlData>? = GsonConfig.gson.fromJson(json, type)

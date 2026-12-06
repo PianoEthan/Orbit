@@ -238,10 +238,13 @@ object VideoDownloadManager {
         val totalBytes: Long = 0L,
         val localUri: String? = null,
         val reason: Int = 0,
-        val danmakuCacheVersion: Int = 0
+        val danmakuCacheVersion: Int = 0,
+        val epid: Long = 0,
+        val sid: Long = 0,
+        val seasonType: Int = 1
     )
 
-    fun enqueue(url: String, title: String, filename: String, context: Context, aid: Long, cid: Long, bvid: String, qn: Int, type: String = "MP4", coverUrl: String = "", duration: Int = 0, mediaType: Int = PlayerData.TYPE_VIDEO): Long {
+    fun enqueue(url: String, title: String, filename: String, context: Context, aid: Long, cid: Long, bvid: String, qn: Int, type: String = "MP4", coverUrl: String = "", duration: Int = 0, mediaType: Int = PlayerData.TYPE_VIDEO, epid: Long = 0, sid: Long = 0, seasonType: Int = 1): Long {
         val existing = downloads.values.find { it.aid == aid && it.cid == cid && it.type == type && it.qn == qn }
 
         if (existing != null) {
@@ -259,7 +262,7 @@ object VideoDownloadManager {
         }
 
         val id = nextId++
-        val info = DownloadInfo(id, url, title, filename, aid, cid, bvid, qn, type, mediaType, coverUrl, duration, status = DownloadManager.STATUS_RUNNING)
+        val info = DownloadInfo(id, url, title, filename, aid, cid, bvid, qn, type, mediaType, coverUrl, duration, status = DownloadManager.STATUS_RUNNING, epid = epid, sid = sid, seasonType = seasonType)
         downloads[id] = info
         persistTasks(context)
 
@@ -409,7 +412,8 @@ object VideoDownloadManager {
     private suspend fun refreshUrlAndRetry(id: Long, context: Context) {
         val info = downloads[id] ?: return
         val playerReq = PlayerData(
-            aid = info.aid, cid = info.cid, bvid = info.bvid, qn = info.qn, type = info.mediaType
+            aid = info.aid, cid = info.cid, bvid = info.bvid, qn = info.qn, type = info.mediaType,
+            epid = info.epid, sid = info.sid, seasonType = info.seasonType
         )
         val refreshed = if (info.type == "AUDIO_AND_SUBTITLE") {
             if (info.mediaType == PlayerData.TYPE_BANGUMI) {

@@ -47,13 +47,17 @@ internal fun distanceSeekWindowMs(durationMs: Long, distanceDp: Float): Double {
     return nearWindow + (durationMs.coerceAtLeast(0L) - nearWindow) * fraction
 }
 
+internal data class PlayerSeekPreview(val targetMs: Long, val deltaMs: Long)
+
 internal class DistanceSeekSession(
     private val durationMs: Long,
     initialPositionMs: Long,
     private val barWidthPx: Float
 ) {
-    private var positionMs = initialPositionMs.toDouble().coerceIn(0.0, durationMs.coerceAtLeast(0L).toDouble())
+    private val startPositionMs = initialPositionMs.coerceIn(0L, durationMs.coerceAtLeast(0L))
+    private var positionMs = startPositionMs.toDouble()
     val targetMs: Long get() = positionMs.toLong()
+    val preview: PlayerSeekPreview get() = PlayerSeekPreview(targetMs, targetMs - startPositionMs)
 
     fun drag(deltaX: Float, distanceDp: Float): Long {
         if (barWidthPx > 0f && durationMs > 0 && deltaX.isFinite()) {

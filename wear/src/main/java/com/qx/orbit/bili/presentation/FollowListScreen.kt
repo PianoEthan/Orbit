@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -28,6 +29,8 @@ import androidx.navigation.NavController
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
@@ -41,6 +44,7 @@ import androidx.wear.compose.material3.rememberRevealState
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import com.qx.orbit.bili.R
 import com.qx.orbit.bili.data.model.VideoCard
+import com.qx.orbit.bili.presentation.ui.components.RoundToast
 import com.qx.orbit.bili.presentation.ui.components.RecommendVideoCard
 import com.qx.orbit.bili.presentation.ui.components.WysAlertDialog
 import com.qx.orbit.bili.presentation.ui.components.WysTimeText
@@ -59,10 +63,20 @@ fun FollowListScreen(
     val isLoading by viewModel.isLoading.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
 
+    val context = LocalContext.current
+    val followLabel = viewModel.followLabel
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
     val isRound = LocalScreenRound.current
     var bangumiToUnfollow by remember { mutableStateOf<VideoCard?>(null) }
+    val savedStateHandle = navController.currentBackStackEntry?.savedStateHandle
+    val followListChanged = savedStateHandle?.getStateFlow("followListChanged", false)?.collectAsState()?.value ?: false
+    LaunchedEffect(followListChanged) {
+        if (followListChanged) {
+            viewModel.refresh()
+            savedStateHandle?.set("followListChanged", false)
+        }
+    }
 
     ScreenScaffold(
         timeText = { WysTimeText() },
@@ -79,7 +93,7 @@ fun FollowListScreen(
                 ListHeader(
                     transformation = if (isRound) SurfaceTransformation(transformationSpec) else null
                 ) {
-                    Text("追番列表", color = MaterialTheme.colorScheme.primary)
+                    Text("${followLabel}列表", color = MaterialTheme.colorScheme.primary)
                 }
             }
 
@@ -92,7 +106,7 @@ fun FollowListScreen(
                     ) {
                         Image(
                             painter = painterResource(R.drawable.ic_empty22),
-                            contentDescription = "Error",
+                            contentDescription = null,
                             modifier = Modifier.height(96.dp)
                         )
                         Text(
@@ -115,11 +129,11 @@ fun FollowListScreen(
                     ) {
                         Image(
                             painter = painterResource(R.drawable.ic_empty22),
-                            contentDescription = "Error",
+                            contentDescription = null,
                             modifier = Modifier.height(96.dp)
                         )
                         Text(
-                            text = "暂无追番",
+                            text = "暂无$followLabel",
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 5.dp),
@@ -133,7 +147,7 @@ fun FollowListScreen(
 
             itemsIndexed(videoList, key = { _, card -> card.seasonId }) { index, videoCard ->
                 // 到倒数第3条时触发加载更多
-                if (index >= videoList.size - 3 && !isLoading) {
+                if (index >= videoList.size - 3 && !isLoading && errorMessage == null) {
                     LaunchedEffect(index) {
                         viewModel.loadMore()
                     }
@@ -156,9 +170,9 @@ fun FollowListScreen(
                         PrimaryActionButton(
                             onClick = { bangumiToUnfollow = videoCard },
                             icon = {
-                                Icon(imageVector = Icons.Default.Delete, contentDescription = "取消追番")
+                                Icon(imageVector = Icons.Default.Delete, contentDescription = "取消$followLabel")
                             },
-                            text = { Text("取消追番") },
+                            text = { Text("取消$followLabel") },
                             modifier = Modifier.fillMaxHeight()
                         )
                     },
@@ -169,10 +183,27 @@ fun FollowListScreen(
                     RecommendVideoCard(
                         item = videoCard,
                         onClick = {
-                            navController.navigate("bangumi_detail/${videoCard.aid}")
+                            val route = if (viewModel.followType == 2) "cinema_detail" else "bangumi_detail"
+                            navController.navigate("$route/${videoCard.seasonId}")
                         },
                         transformation = if (isRound) SurfaceTransformation(transformationSpec) else null
                     )
+                }
+            }
+
+            if (errorMessage != null && !isLoading) {
+                item {
+                    Button(
+                        onClick = { viewModel.loadMore() },
+                        modifier = Modifier.fillMaxWidth().adaptiveTransformedHeight(this, transformationSpec),
+                        transformation = if (isRound) SurfaceTransformation(transformationSpec) else null,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    ) {
+                        Text(if (videoList.isEmpty()) "重试" else "${errorMessage}\n点击重试", textAlign = TextAlign.Center)
+                    }
                 }
             }
 
@@ -202,14 +233,16 @@ fun FollowListScreen(
         title = "确认取消",
         content = {
             Text(
-                text = "确定要取消追番《${unfollowTitle}》吗？",
+                text = "确定要取消${followLabel}《${unfollowTitle}》吗？",
                 textAlign = TextAlign.Center
             )
         },
         onDismissRequest = { bangumiToUnfollow = null },
         onConfirm = {
             bangumiToUnfollow?.let {
-                viewModel.unfollowBangumi(it.seasonId) { _ -> }
+                viewModel.unfollowBangumi(it.seasonId) { success ->
+                    if (!success) RoundToast.show(context, "取消${followLabel}失败，请重试")
+                }
             }
             bangumiToUnfollow = null
         }

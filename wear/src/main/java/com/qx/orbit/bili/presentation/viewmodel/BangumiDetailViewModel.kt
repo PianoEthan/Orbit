@@ -18,7 +18,8 @@ import kotlinx.coroutines.launch
 class BangumiDetailViewModel(
     private val loadBangumi: suspend (Long) -> Bangumi? = { BangumiApi.getBangumi(it) },
     private val loadReplyPage: suspend (Long, Int) -> ReplyApi.ReplyPage = { oid, page -> ReplyApi.getRepliesPage(oid = oid, pageNumber = page) },
-    private val loadReplyCount: suspend (Long) -> Long = { ReplyApi.getReplyCount(oid = it) }
+    private val loadReplyCount: suspend (Long) -> Long = { ReplyApi.getReplyCount(oid = it) },
+    private val contentLabel: String = "番剧"
 ) : ViewModel() {
     private val _bangumiInfo = MutableStateFlow<Bangumi?>(null)
     val bangumiInfo: StateFlow<Bangumi?> = _bangumiInfo.asStateFlow()
@@ -46,6 +47,9 @@ class BangumiDetailViewModel(
 
     private val _isEmoteLoading = MutableStateFlow(false)
     val isEmoteLoading: StateFlow<Boolean> = _isEmoteLoading.asStateFlow()
+
+    private val _isFollowLoading = MutableStateFlow(false)
+    val isFollowLoading: StateFlow<Boolean> = _isFollowLoading.asStateFlow()
 
     var mediaId: Long = 0
     private var replyPage = 1
@@ -75,12 +79,12 @@ class BangumiDetailViewModel(
                         loadReplies(reset = true)
                     }
                 } else {
-                    _errorMessage.value = "无法获取番剧信息"
+                    _errorMessage.value = "无法获取${contentLabel}信息"
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _errorMessage.value = e.localizedMessage ?: "加载番剧详情失败"
+                _errorMessage.value = e.localizedMessage ?: "加载${contentLabel}详情失败"
             } finally {
                 _isLoading.value = false
             }
@@ -240,12 +244,14 @@ class BangumiDetailViewModel(
         _bangumiInfo.value = currentBangumi.copy(info = updatedInfo)
     }
 
-    fun toggleFollow() {
+    fun toggleFollow(onSuccess: () -> Unit = {}, onError: (String) -> Unit = {}) {
+        if (_isFollowLoading.value) return
         val currentBangumi = _bangumiInfo.value ?: return
         val isFollowed = (currentBangumi.info?.user_status?.follow ?: 0) > 0
         val seasonId = currentBangumi.info?.season_id ?: return
         if (seasonId <= 0) return
 
+        _isFollowLoading.value = true
         viewModelScope.launch {
             try {
                 val success = if (isFollowed) {
@@ -261,9 +267,16 @@ class BangumiDetailViewModel(
                     _bangumiInfo.value = currentBangumi.copy(
                         info = currentBangumi.info.copy(user_status = updatedUserStatus)
                     )
+                    onSuccess()
+                } else {
+                    onError("${if (isFollowed) "取消" else "添加"}${currentBangumi.info.followLabel}失败，请确认已登录后重试")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                e.printStackTrace()
+                onError(e.message ?: "操作失败，请重试")
+            } finally {
+                _isFollowLoading.value = false
             }
         }
     }

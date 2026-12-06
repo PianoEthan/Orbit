@@ -251,55 +251,50 @@ object BangumiApi {
         @SerializedName("type_name") val type_name: String? = null
     )
 
-    suspend fun getFollowingList(mid: Long, page: Int): Pair<Int, List<VideoCard>> = withContext(Dispatchers.IO) {
-        val url = "https://api.bilibili.com/x/space/bangumi/follow/list?vmid=$mid&type=1&pn=$page&ps=15"
-        val json = httpGet(url)
-        val type = object : TypeToken<ApiResponse<BangumiFollowData>>() {}.type
-        val resp: ApiResponse<BangumiFollowData>? = GsonConfig.gson.fromJson(json, type)
-        if (resp == null || !resp.isSuccess) return@withContext Pair(-1, emptyList<VideoCard>())
-        val data = resp.data ?: return@withContext Pair(1, emptyList<VideoCard>())
-        val list = data.list
-        if (list.isNullOrEmpty()) return@withContext Pair(1, emptyList<VideoCard>())
-        val cards = coroutineScope {
-            list.map { item ->
-                async {
-                    // 并发获取每个番剧的播出信息与用户观看进度
-                    val fullInfo = getInfo(item.media_id)
-                    val progress = fullInfo?.user_status?.progress
-                    val count = fullInfo?.count ?: item.total_count
+    suspend fun getFollowingList(mid: Long, page: Int, type: Int = 1): Pair<Int, List<VideoCard>> = withContext(Dispatchers.IO) {
+        val url = "https://api.bilibili.com/x/space/bangumi/follow/list?vmid=$mid&type=$type&pn=$page&ps=15"
+        parseFollowingList(httpGet(url), type)
+    }
 
-                    // 左侧：集数信息（使用 new_ep.index_show，如「全12话」）
-                    val indexShow = item.new_ep?.index_show ?: if (count > 0) "全${count}话" else ""
-
-                    // 右侧：观看进度
-                    val progressStr = if (progress != null && !progress.last_ep_index.isNullOrEmpty()) {
-                        val lastEp = progress.last_ep_index
-                        if (count > 0 && lastEp == count.toString()) {
-                            "已看完"
-                        } else if (lastEp.toIntOrNull() != null) {
-                            "看到第${lastEp}话"
-                        } else {
-                            "看到 $lastEp"
-                        }
-                    } else {
-                        "从未看过"
+    internal suspend fun parseFollowingList(
+        json: String,
+        followType: Int,
+        loadInfo: suspend (Long) -> Bangumi.Info? = { getInfo(it, seasonIdOnly = true) }
+    ): Pair<Int, List<VideoCard>> = coroutineScope {
+        val responseType = object : TypeToken<ApiResponse<BangumiFollowData>>() {}.type
+        val response: ApiResponse<BangumiFollowData>? = GsonConfig.gson.fromJson(json, responseType)
+        if (response == null || !response.isSuccess) return@coroutineScope -1 to emptyList()
+        val list = response.data?.list.orEmpty()
+        if (list.isEmpty()) return@coroutineScope 1 to emptyList()
+        val cinema = followType == 2
+        val cards = list.filter { it.season_id > 0 }.map { item ->
+            async {
+                val fullInfo = loadInfo(item.season_id)
+                val progress = fullInfo?.user_status?.progress
+                val count = fullInfo?.count ?: item.total_count
+                val episodeUnit = if (cinema) "集" else "话"
+                val indexShow = item.new_ep?.index_show ?: if (count > 0) "全${count}$episodeUnit" else ""
+                val progressText = if (cinema) progress.cinemaProgressText()
+                else if (progress != null && progress.last_ep_index.isNotEmpty()) {
+                    val lastEpisode = progress.last_ep_index
+                    when {
+                        count > 0 && lastEpisode == count.toString() -> "已看完"
+                        lastEpisode.toIntOrNull() != null -> "看到第${lastEpisode}$episodeUnit"
+                        else -> "看到 $lastEpisode"
                     }
-
-                    VideoCard(
-                        title = item.title ?: "",
-                        upName = indexShow,
-                        view = progressStr,
-                        cover = (item.cover ?: "").replace("http://", "https://"),
-                        type = "bangumi",
-                        aid = item.media_id,
-                        bvid = "",
-                        cid = 0,
-                        seasonId = item.season_id
-                    )
-                }
-            }.awaitAll()
-        }
-        Pair(0, cards)
+                } else "从未看过"
+                VideoCard(
+                    title = item.title.orEmpty(),
+                    upName = indexShow,
+                    view = progressText,
+                    cover = item.cover.orEmpty().let { if (it.startsWith("//")) "https:$it" else it.replace("http://", "https://") },
+                    type = if (cinema) "cinema" else "bangumi",
+                    aid = item.season_id,
+                    seasonId = item.season_id
+                )
+            }
+        }.awaitAll()
+        0 to cards
     }
 
     suspend fun followBangumi(seasonId: Long): Boolean = withContext(Dispatchers.IO) {
@@ -326,8 +321,8 @@ object BangumiApi {
         false
     }
 
-    suspend fun getBangumi(mediaId: Long): Bangumi? = withContext(Dispatchers.IO) {
-        val info = getInfo(mediaId) ?: return@withContext null
+    suspend fun getBangumi(mediaId: Long, seasonIdOnly: Boolean = false): Bangumi? = withContext(Dispatchers.IO) {
+        val info = getInfo(mediaId, seasonIdOnly) ?: return@withContext null
         val sectionList = if (info.season_id > 0) getSections(info.season_id) else emptyList()
         Bangumi(info = info, sectionList = sectionList)
     }
@@ -343,7 +338,7 @@ object BangumiApi {
         }
     }
 
-    suspend fun getInfo(id: Long): Bangumi.Info? = withContext(Dispatchers.IO) {
+    suspend fun getInfo(id: Long, seasonIdOnly: Boolean = false): Bangumi.Info? = withContext(Dispatchers.IO) {
         // Assume id is season_id first, which is what SearchApi will pass.
         // If the ID was actually media_id, we can try to get review first to find season_id.
         var seasonId = id
@@ -357,6 +352,10 @@ object BangumiApi {
         }
         var seasonType = object : TypeToken<ApiResponse<SeasonDetailData>>() {}.type
         var seasonResp: ApiResponse<SeasonDetailData>? = GsonConfig.gson.fromJson(seasonJson, seasonType)
+
+        if (seasonIdOnly && (seasonResp == null || !seasonResp.isSuccess || seasonResp.data == null)) {
+            throw IllegalStateException(seasonResp?.message?.takeIf { it.isNotBlank() } ?: "加载剧集信息失败")
+        }
         
         // If it failed, maybe the id is media_id?
         if (seasonResp == null || !seasonResp.isSuccess || seasonResp.data == null) {
@@ -531,9 +530,13 @@ object BangumiApi {
             is Result.Success -> r.data
             is Result.Error -> return@withContext emptyList()
         }
+        parseSections(json.toString())
+    }
+
+    internal fun parseSections(json: String): List<Bangumi.Section> {
         val type = object : TypeToken<ApiResponse<SectionData>>() {}.type
         val resp: ApiResponse<SectionData>? = GsonConfig.gson.fromJson(json, type)
-        if (resp == null || !resp.isSuccess || resp.data == null) return@withContext emptyList()
+        if (resp == null || !resp.isSuccess || resp.data == null) return emptyList()
         val sections = mutableListOf<Bangumi.Section>()
         
         resp.data.main_section?.episodes?.let { eps ->
@@ -580,7 +583,7 @@ object BangumiApi {
             )
         }
         
-        sections
+        return sections
     }
 
     private fun httpGet(url: String): String {

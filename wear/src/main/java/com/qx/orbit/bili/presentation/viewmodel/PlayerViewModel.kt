@@ -395,7 +395,7 @@ class PlayerViewModel(
                 aid = data.aid, bvid = data.bvid, cid = data.cid,
                 playedTime = position, startTs = started,
                 type = if (bangumi) "4" else "3",
-                subType = if (bangumi) "1" else null,
+                subType = if (bangumi) data.seasonType.toString() else null,
                 epid = if (bangumi) data.epid else null,
                 sid = if (bangumi) data.sid else null,
                 videoDuration = duration
@@ -592,7 +592,7 @@ class PlayerViewModel(
                         playedTime = _totalDuration.value / 1000,
                         startTs = startTs,
                         type = if (isBangumi) "4" else "3",
-                        subType = if (isBangumi) "1" else null,
+                        subType = if (isBangumi) data.seasonType.toString() else null,
                         epid = if (isBangumi) data.epid else null,
                         sid = if (isBangumi) data.sid else null,
                         videoDuration = (_totalDuration.value / 1000).coerceAtLeast(0)

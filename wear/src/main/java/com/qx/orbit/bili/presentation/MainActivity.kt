@@ -47,7 +47,8 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Mail
-import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.SmartDisplay
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Recommend
@@ -85,6 +86,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
@@ -121,6 +124,9 @@ import com.qx.orbit.bili.data.remote.CookieManager
 import com.qx.orbit.bili.presentation.about.AboutScreen
 import com.qx.orbit.bili.presentation.FollowListScreen
 import com.qx.orbit.bili.presentation.viewmodel.FollowListViewModel
+import com.qx.orbit.bili.presentation.viewmodel.BangumiDetailViewModel
+import com.qx.orbit.bili.presentation.viewmodel.CinemaViewModel
+import com.qx.orbit.bili.data.api.BangumiApi
 import com.qx.orbit.bili.presentation.player.PlayerScreen
 import com.qx.orbit.bili.presentation.settings.SettingLoginStatusScreen
 import com.qx.orbit.bili.presentation.settings.AccountManagementScreen
@@ -449,6 +455,25 @@ fun WearApp(viewModel: MainViewModel = viewModel()) {
                 val mediaId = backStackEntry.arguments?.getLong("media_id") ?: 0L
                 BangumiDetailScreen(navController = navController, mediaId = mediaId)
             }
+                composable("cinema") {
+                    val cinemaViewModel: CinemaViewModel = viewModel()
+                    CinemaScreen(viewModel = cinemaViewModel, navController = navController)
+                }
+                composable(
+                    "cinema_detail/{season_id}",
+                    arguments = listOf(navArgument("season_id") { type = NavType.LongType })
+                ) { entry ->
+                    val seasonId = entry.arguments?.getLong("season_id") ?: 0L
+                    val detailViewModel: BangumiDetailViewModel = viewModel(factory = viewModelFactory {
+                        initializer {
+                            BangumiDetailViewModel(
+                                loadBangumi = { BangumiApi.getBangumi(it, seasonIdOnly = true) },
+                                contentLabel = "影视"
+                            )
+                        }
+                    })
+                    BangumiDetailScreen(navController = navController, mediaId = seasonId, viewModel = detailViewModel)
+                }
                 composable("search") {
                     SearchInputScreen(navController = navController)
                 }
@@ -459,6 +484,12 @@ fun WearApp(viewModel: MainViewModel = viewModel()) {
                 }
                 composable("follow_list") {
                     val followListViewModel: FollowListViewModel = viewModel()
+                    FollowListScreen(viewModel = followListViewModel, navController = navController)
+                }
+                composable("follow_cinema") {
+                    val followListViewModel: FollowListViewModel = viewModel(factory = viewModelFactory {
+                        initializer { FollowListViewModel(followType = 2) }
+                    })
                     FollowListScreen(viewModel = followListViewModel, navController = navController)
                 }
                 composable(
@@ -930,9 +961,29 @@ fun HomeScreen(viewModel: MainViewModel, navController: NavHostController) {
                                         .adaptiveTransformedHeight(this, menuTransformationSpec),
                                     transformation = if (isRound) SurfaceTransformation(menuTransformationSpec) else null
                                 ) {
-                                    Icon(Icons.Default.Movie, modifier = Modifier.size(20.dp), contentDescription = "追番列表")
+                                    Icon(Icons.Default.SmartDisplay, modifier = Modifier.size(20.dp), contentDescription = "追番列表")
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text("追番")
+                                }
+                            }
+                            item {
+                                Button(
+                                    onClick = {
+                                        showTabMenu = false
+                                        navController.navigate("follow_cinema")
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .adaptiveTransformedHeight(this, menuTransformationSpec),
+                                    transformation = if (isRound) SurfaceTransformation(menuTransformationSpec) else null
+                                ) {
+                                    Icon(Icons.Default.LiveTv, modifier = Modifier.size(20.dp), contentDescription = "追剧列表")
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("追剧")
                                 }
                             }
                             item {

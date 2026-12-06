@@ -38,6 +38,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -420,7 +421,9 @@ fun SearchResultScreen(viewModel: SearchViewModel, query: String, navController:
                                 is VideoCard -> RecommendVideoCard(
                                     item = item, 
                                     onClick = {
-                                        if (item.type == "bangumi") {
+                                        if (item.type == "cinema") {
+                                            navController.navigate("cinema_detail/${item.seasonId.takeIf { it > 0 } ?: item.aid}")
+                                        } else if (item.type == "bangumi") {
                                             navController.navigate("bangumi_detail/${item.aid}")
                                         } else if (item.bvid.isNotEmpty() || item.aid > 0) {
                                             navController.navigateToVideoDetail(item.bvid, item.aid, item.toPreview())
@@ -461,13 +464,23 @@ fun SearchResultScreen(viewModel: SearchViewModel, query: String, navController:
                         }
                     }
 
-                    if (errorMessage != null && results.isEmpty()) {
+                    if (errorMessage != null) {
                         item {
-                            Text(text = errorMessage, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
+                            Button(
+                                onClick = { viewModel.retry(tab) },
+                                modifier = Modifier.fillMaxWidth().adaptiveTransformedHeight(this, transformationSpec),
+                                transformation = if (isRound) SurfaceTransformation(transformationSpec) else null,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                )
+                            ) {
+                                Text("$errorMessage\n点击重试", textAlign = TextAlign.Center)
+                            }
                         }
                     }
                     
-                    if (results.isEmpty() && !isLoading) {
+                    if (results.isEmpty() && !isLoading && errorMessage == null) {
                         item {
                             Text(text = "没有找到相关结果", color = Color.Gray, modifier = Modifier.padding(16.dp))
                         }
