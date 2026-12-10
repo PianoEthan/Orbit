@@ -43,7 +43,7 @@ jobs:
         run: ./cmp-win-native/tools/prepare-runtime.ps1
 
       - name: Link Windows native executable
-        run: ./gradlew.bat -Porbit.windowsNative=true :vision-windows-native:linkReleaseExecutableMingwX64
+        run: ./gradlew.bat '-Porbit.windowsNative=true' :vision-windows-native:linkReleaseExecutableMingwX64
 
       - name: Stage and launch the portable app
         run: |

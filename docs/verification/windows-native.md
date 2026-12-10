@@ -10,7 +10,7 @@
 git config core.longpaths true
 git -c core.longpaths=true submodule update --init -- cmp-win-native
 ./cmp-win-native/tools/prepare-runtime.ps1
-./gradlew.bat -Porbit.windowsNative=true :vision-windows-native:linkReleaseExecutableMingwX64
+./gradlew.bat '-Porbit.windowsNative=true' :vision-windows-native:linkReleaseExecutableMingwX64
 
 $runtime = 'build/cmp-win-native/Release'
 $bin = 'vision-windows-native/build/bin/mingwX64/releaseExecutable'
