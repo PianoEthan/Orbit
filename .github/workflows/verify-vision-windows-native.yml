@@ -1,0 +1,88 @@
+name: Verify Vision Windows Native
+
+on:
+  push:
+    branches:
+      - codex/vision-windows-native
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Enable long Git paths
+        run: git config --global core.longpaths true
+
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Check out required submodules
+        run: git submodule update --init --depth 1 -- DFMNext cmp-win-native
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v6
+      - uses: android-actions/setup-android@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Prepare JetBrains Skia runtime
+        run: ./cmp-win-native/tools/prepare-runtime.ps1
+
+      - name: Link Windows native executable
+        run: ./gradlew.bat -Porbit.windowsNative=true :vision-windows-native:linkReleaseExecutableMingwX64
+
+      - name: Stage and launch the portable app
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $runtime = 'build/cmp-win-native/Release'
+          $executable = 'vision-windows-native/build/bin/mingwX64/releaseExecutable/OrbitVisionNative.exe'
+          $staging = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/orbit-vision-native"
+          Copy-Item $executable, "$runtime/CmpWinSkiko.dll", "$runtime/icudtl.dat" $staging.FullName
+          $env:Path = "$env:ProgramFiles\7-Zip;$env:Path"
+          python vision/scripts/prepare-mpv-runtime.py --output (Join-Path $staging.FullName 'mpv')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $process = Start-Process (Join-Path $staging.FullName 'OrbitVisionNative.exe') `
+            -WorkingDirectory $staging.FullName -PassThru
+          try {
+            $deadline = [DateTime]::UtcNow.AddSeconds(30)
+            do {
+              if ($process.HasExited) {
+                throw "Orbit Vision exited before opening its window (exit code $($process.ExitCode))."
+              }
+              $process.Refresh()
+              if ($process.MainWindowTitle -eq 'Orbit Vision') { break }
+              Start-Sleep -Milliseconds 250
+            } while ([DateTime]::UtcNow -lt $deadline)
+            if ($process.MainWindowTitle -ne 'Orbit Vision') {
+              throw 'Orbit Vision did not open its window within 30 seconds.'
+            }
+            if (-not $process.CloseMainWindow() -or -not $process.WaitForExit(10000)) {
+              throw 'Orbit Vision did not close its window cleanly.'
+            }
+            if ($process.ExitCode -ne 0) {
+              throw "Orbit Vision closed with exit code $($process.ExitCode)."
+            }
+          } finally {
+            if (-not $process.HasExited) { $process.Kill() }
+            $process.Dispose()
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbit-vision-native-windows-x64
+          path: ${{ runner.temp }}/orbit-vision-native/
+          if-no-files-found: error

@@ -12,6 +12,7 @@
 local.properties
 core/build/
 vision/build/
+vision-windows-native/build/
 vision-android/build/
 vision/release/
 wear/build/

@@ -11,6 +11,8 @@ lifecycleViewmodelCompose = "2.11.0"
 materialIconsExtended = "1.7.8"
 photoview = "2.3.0"
 kotlin = "2.4.21"
+ktor = "3.6.2"
+kotlinxSerialization = "1.13.0"
 composeMultiplatform = "1.12.2"
 composeMultiplatformMaterial3 = "1.13.0-rc01"
 composeMultiplatformNavigation = "2.10.0"
@@ -38,6 +40,8 @@ media3 = "1.11.1"
 cnwearoverlay = "1.2.2"
 
 [libraries]
+ktor-client-winhttp = { module = "io.ktor:ktor-client-winhttp", version.ref = "ktor" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
 compose-multiplatform-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "composeMultiplatform" }
 compose-multiplatform-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "composeMultiplatform" }
 compose-multiplatform-resources = { module = "org.jetbrains.compose.components:components-resources", version.ref = "composeMultiplatform" }

@@ -1,3 +1,7 @@
 [submodule "DFMNext"]
 	path = DFMNext
 	url = https://github.com/CryNet-Studio/DFMNext.git
+[submodule "cmp-win-native"]
+	path = cmp-win-native
+	url = https://github.com/RJMultiDev/cmp-win-native.git
+	shallow = true

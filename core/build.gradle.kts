@@ -20,9 +20,18 @@ kotlin {
         compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
     }
 
+    if (providers.gradleProperty("orbit.windowsNative").orNull == "true") {
+        mingwX64()
+    }
+
     applyDefaultHierarchyTemplate()
 
     sourceSets {
+        findByName("mingwX64Main")?.dependencies {
+            implementation(libs.ktor.client.winhttp)
+            implementation(libs.kotlinx.serialization.json)
+        }
+
         val jvmAndAndroidMain = create("jvmAndAndroidMain") {
             dependsOn(commonMain.get())
             dependencies {

@@ -48,3 +48,8 @@ include(":vision-android")
 include(":ijkplayer-java")
 include(":DFMNext")
 include(":DanmakuFlameMaster")
+
+if (providers.gradleProperty("orbit.windowsNative").orNull == "true") {
+    includeBuild("cmp-win-native")
+    include(":vision-windows-native")
+}
