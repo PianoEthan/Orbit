@@ -34,12 +34,22 @@ jobs:
           java-version: "21"
 
       - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: false
       - uses: android-actions/setup-android@v4
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
+      - name: Cache the built Skia bridge
+        id: skia
+        uses: actions/cache@v4
+        with:
+          path: build/cmp-win-native/Release
+          key: windows-2025-cmp-win-native-${{ hashFiles('cmp-win-native/tools/prepare-runtime.ps1', 'cmp-win-native/experiments/windows-compose-runtime/skia-bridge/**', 'cmp-win-native/vendor/skiko/skiko/src/**') }}
+
       - name: Prepare JetBrains Skia runtime
+        if: steps.skia.outputs.cache-hit != 'true'
         run: ./cmp-win-native/tools/prepare-runtime.ps1
 
       - name: Link Windows native executable
@@ -52,9 +62,6 @@ jobs:
           $executable = 'vision-windows-native/build/bin/mingwX64/releaseExecutable/OrbitVisionNative.exe'
           $staging = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/orbit-vision-native"
           Copy-Item $executable, "$runtime/CmpWinSkiko.dll", "$runtime/icudtl.dat" $staging.FullName
-          $env:Path = "$env:ProgramFiles\7-Zip;$env:Path"
-          python vision/scripts/prepare-mpv-runtime.py --output (Join-Path $staging.FullName 'mpv')
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $process = Start-Process (Join-Path $staging.FullName 'OrbitVisionNative.exe') `
             -WorkingDirectory $staging.FullName -PassThru
           try {
@@ -80,6 +87,11 @@ jobs:
             if (-not $process.HasExited) { $process.Kill() }
             $process.Dispose()
           }
+
+      - name: Bundle mpv
+        run: |
+          $env:Path = "$env:ProgramFiles\7-Zip;$env:Path"
+          python vision/scripts/prepare-mpv-runtime.py --output "$env:RUNNER_TEMP/orbit-vision-native/mpv"
 
       - uses: actions/upload-artifact@v4
         with:

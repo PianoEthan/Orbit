@@ -70,7 +70,10 @@ def windows(destination):
         copy_notices(extracted, destination / "licenses" / "archive")
         # libmpv imports the Vulkan loader even when the renderer uses software output.
         vulkan = Path(temporary) / "vulkan.zip"
-        download(WINDOWS_VULKAN_URL, vulkan)
+        subprocess.run(
+            ["curl.exe", "--fail", "--location", "--retry", "3", "--output", str(vulkan), WINDOWS_VULKAN_URL],
+            check=True,
+        )
         if hashlib.sha256(vulkan.read_bytes()).hexdigest() != WINDOWS_VULKAN_SHA256:
             raise SystemExit("Windows Vulkan runtime SHA-256 does not match the pinned release")
         prefix = f"VulkanRT-X64-{WINDOWS_VULKAN_VERSION}-Components"
