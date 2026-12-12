@@ -17,8 +17,21 @@ import com.qx.orbit.bili.util.ScreenMode
 val LocalScreenRound = staticCompositionLocalOf { false }
 
 @Composable
+private fun rememberDefaultColorScheme(): ColorScheme {
+    val context = LocalContext.current
+    return remember(context) {
+        try {
+            dynamicColorScheme(context)
+        } catch (_: SecurityException) {
+            // 小米手表 OS4 可能禁止读取 dynamic_color_theme_enabled。
+            null
+        } ?: wearColorScheme
+    }
+}
+
+@Composable
 fun OrbitTheme(
-    colorScheme: ColorScheme = dynamicColorScheme(LocalContext.current) ?: wearColorScheme,
+    colorScheme: ColorScheme = rememberDefaultColorScheme(),
     content: @Composable () -> Unit
 ) {
     val isRound = when (AppConfig.screenMode) {
