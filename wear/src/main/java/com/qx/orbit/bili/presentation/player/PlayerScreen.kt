@@ -1277,7 +1277,13 @@ fun PlayerScreen(
                         if (showControls) showControls = false else interactionCounter++
                     },
                     onDoubleTap = {
-                        viewModel.togglePlayPause()
+                        if (scale > 1f || offsetX != 0f || offsetY != 0f) {
+                            scale = 1f
+                            offsetX = 0f
+                            offsetY = 0f
+                        } else {
+                            viewModel.togglePlayPause()
+                        }
                         interactionCounter++
                     },
                     onLongPress = { enabled ->
