@@ -164,6 +164,7 @@ import com.qx.orbit.bili.util.danmaku.base.createDanmakuPlayer
 import com.qx.orbit.bili.util.danmaku.base.createEmptyParser
 import com.qx.orbit.bili.util.danmaku.base.createProtobufParser
 import com.qx.orbit.bili.util.danmaku.base.createXmlParser
+import com.qx.orbit.bili.util.PlayerConfig
 import com.qx.orbit.bili.util.player.OrbitPlayer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -180,6 +181,13 @@ import kotlin.math.sqrt
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
+/**
+ * 免登录试看 1080P 只以 DASH 形式下发，需要 Media3 合并音视频轨才能实际生效。
+ */
+private fun needsGuestDash(data: PlayerData): Boolean =
+    data.type != PlayerData.TYPE_LOCAL && data.qn >= 64 &&
+        PlayerConfig.isTryLookEnabled() && !CookieManager.getCookie().contains("SESSDATA")
+
 @Suppress("unused")
 @OptIn(ExperimentalHorologistApi::class)
 @SuppressLint("DefaultLocale")
@@ -192,7 +200,7 @@ fun PlayerScreen(
     onAudioPlayerModeChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
-    viewModel.initPlayer(context, initialData.interactionHint)
+    viewModel.initPlayer(context, initialData.interactionHint, needsGuestDash(initialData))
     LaunchedEffect(initialData) {
         viewModel.open(initialData)
     }
@@ -774,7 +782,8 @@ fun PlayerScreen(
                     val media3Selected = !BuildConfig.HAS_IJK ||
                         SharedPreferencesUtil.getString("player_engine", "ijk") == "media3" || isInteractive
                     val requestDash = SharedPreferencesUtil.getBoolean("player_request_dash", false)
-                    val shouldUseDash = isAudioOnlyMode || isInteractive || (media3Selected && requestDash)
+                    val guestDash = needsGuestDash(playerData)
+                    val shouldUseDash = isAudioOnlyMode || isInteractive || guestDash || (media3Selected && requestDash)
                     if (playerData.type == PlayerData.TYPE_BANGUMI) {
                         PlayerApi.getBangumi(playerData, forceMp4 = !shouldUseDash)
                     } else if (shouldUseDash) {

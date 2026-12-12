@@ -1761,13 +1761,14 @@ fun SettingVideoQualityScreen(navController: NavController) {
     val isRound = LocalScreenRound.current
     var currentQn by remember { mutableIntStateOf(SharedPreferencesUtil.getInt("play_qn", 16)) }
     val isLoggedIn = CookieManager.getCookie().contains("SESSDATA")
+    val tryLookEnabled = PlayerConfig.isTryLookEnabled()
     val context = LocalContext.current
 
     val qualityOptions = listOf(
         Triple(16, "360p", "流畅"),
         Triple(32, "480p", "清晰"),
-        Triple(64, "720p", "高清 (需要登录)"),
-        Triple(80, "1080p", "超清 (需要登录)")
+        Triple(64, "720p", if (isLoggedIn) "高清" else "高清 (需要登录 / 免登录试看)"),
+        Triple(80, "1080p", if (isLoggedIn) "超清" else "超清 (需要登录 / 免登录试看)")
     )
 
     ScreenScaffold(
@@ -1795,7 +1796,7 @@ fun SettingVideoQualityScreen(navController: NavController) {
             qualityOptions.forEach { option ->
                 item {
                     val (qn, label, desc) = option
-                    val isLocked = qn >= 64 && !isLoggedIn
+                    val isLocked = qn >= 64 && !isLoggedIn && !tryLookEnabled
 
                     Button(
                         onClick = {
