@@ -31,19 +31,21 @@ object HttpClient {
             val request = chain.request()
             val response = chain.proceed(request)
             val location = response.header("Location") ?: return response
+            if (!response.isRedirect) return response
 
             val isSslRedirect = try {
                 !request.isHttps && URI(location).scheme.equals("https", true) &&
                         request.url.host.equals(URI(location).host, true)
             } catch (_: Exception) { false }
 
-            if (response.isRedirect) {
-                if (request.url.host == "b23.tv" && !isSslRedirect) {
-                    return response
-                }
-                return chain.proceed(request.newBuilder().url(location).build())
+            if (request.url.host == "b23.tv" && !isSslRedirect) {
+                return response
             }
-            return response
+            val target = request.url.resolve(location) ?: return response
+            // 重新发起请求前必须释放上一个响应，否则 OkHttp 会抛
+            // IllegalStateException: cannot make a new request because the previous response is still open
+            response.close()
+            return chain.proceed(request.newBuilder().url(target).build())
         }
     }
 

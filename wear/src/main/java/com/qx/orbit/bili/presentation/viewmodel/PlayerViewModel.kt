@@ -162,7 +162,7 @@ class PlayerViewModel(
     private lateinit var _player: OrbitPlayer
     val player: OrbitPlayer get() = _player
 
-    fun initPlayer(context: Context, isInteractive: Boolean = false) {
+    fun initPlayer(context: Context, isInteractive: Boolean = false, forceMedia3: Boolean = false) {
         appContext = context.applicationContext
         if (progressStore == null) {
             val appCtx = context.applicationContext
@@ -170,7 +170,7 @@ class PlayerViewModel(
                 ?: InteractionProgressStore(appCtx.filesDir.resolve("interaction_progress"))
         }
         if (::_player.isInitialized) return
-        val interactive = isInteractive || _playerData.value.interactionHint || interaction.state.value.interactive
+        val interactive = isInteractive || forceMedia3 || _playerData.value.interactionHint || interaction.state.value.interactive
         val basePlayer = createOrbitPlayer(context.applicationContext, interactive)
         _player = DelegatingOrbitPlayer(basePlayer)
     }
