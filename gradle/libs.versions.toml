@@ -35,7 +35,7 @@ shizuku = "13.1.5"
 materialColorUtilities = "6.0.0"
 horologist = "0.8.3-alpha"
 media3 = "1.11.1"
-cnwearoverlay = "1.2.2"
+cnwearoverlay = "1.3.1"
 
 [libraries]
 compose-multiplatform-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "composeMultiplatform" }
